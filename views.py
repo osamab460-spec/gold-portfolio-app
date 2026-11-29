@@ -62,9 +62,9 @@ def render_home_and_chart(
             timeframe=tf_map[tf_label], unit=unit_code
         )
         if df_candles.empty:
-            st.info("بيانات الشموع غير متاحة حالياً، يرجى تغيير الفاصل الزمني.")
+            st.info("بيانات الشموع غير متاحة حالياً، يرجى تغيير الفاصل الزمني أو المحاولة لاحقاً.")
             # ✅ زر إعادة المحاولة
-            if st.button("🔄 إعادة المحاولة"):
+            if st.button("🔄 إعادة المحاولة الآن"):
                 services.get_candlestick_data.clear()
                 st.rerun()
         else:
