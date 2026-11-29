@@ -188,11 +188,15 @@ def render_home_and_chart(
     pnl_arrow = "▲" if net_pnl_kwd >= 0 else "▼"
     pnl_label = "ربح غير محقق" if net_pnl_kwd >= 0 else "خسارة غير محققة"
 
+    # ✅ تقريب إجمالي التكلفة إلى 3 أرقام عشرية
+    total_cost_float = _safe_float(total_cost_str, 0.0)
+    formatted_total_cost = f"{total_cost_float:,.3f}"
+
     grid_html = (
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;direction:rtl;margin-top:6px;">'
         + _card("🪙 رصيد الذهب", f"{gold_balance_str} جم")
         + _card("⚖️ متوسط التكلفة", avg_display)
-        + _card("💰 إجمالي التكلفة", f"{total_cost_str} د.ك")
+        + _card("💰 إجمالي التكلفة", f"{formatted_total_cost} د.ك")
         + _card(
             "📊 صافي الربح / الخسارة",
             f"{net_pnl_kwd:+,.3f} د.ك",
