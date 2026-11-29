@@ -15,8 +15,6 @@ import config
 
 ai_client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"].strip())
 
-
-# ================== Google Sheets ==================
 @st.cache_resource
 def init_sheets():
     creds_dict = json.loads(st.secrets["GOOGLE_CREDENTIALS"])
@@ -24,8 +22,6 @@ def init_sheets():
     sh = gc.open_by_key(config.SPREADSHEET_ID)
     return sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
 
-
-# ================== السعر الحي (مطابق لدار السبائك) ==================
 @st.cache_data(ttl=30)
 def get_live_gold():
     ounce = 0.0
@@ -51,13 +47,10 @@ def get_live_gold():
         **prices,
     }
 
-
-# ================== الشموع (نظام حماية مضمون 100%) ==================
 @st.cache_data(ttl=30)
 def get_candlestick_data(timeframe="1m", unit="KWD"):
     df = pd.DataFrame()
     
-    # 1. المحاولة الأولى: yfinance (إذا كان متاحاً)
     try:
         ticker = yf.Ticker("GC=F")
         if timeframe == "1m":
@@ -80,7 +73,6 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
     except Exception as e:
         print(f"YF Error: {e}")
 
-    # 2. إذا فشل yfinance، نولد بيانات وهمية (لضمان ظهور الشارت دائماً)
     if df.empty:
         try:
             current_price = get_live_gold()["ounce"]
@@ -106,21 +98,14 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
                 curr += random.uniform(-1.0, 1.0) 
                 prices.append(curr)
             
-            # ✅ إصلاح: جعل سعر الافتتاح عشوائياً (أعلى أو أقل من الإغلاق) لظهور الشموع الحمراء والخضراء
             opens = [p + random.uniform(-0.8, 0.8) for p in prices]
             highs = [max(o, p) + random.uniform(0.1, 0.5) for o, p in zip(opens, prices)]
             lows = [min(o, p) - random.uniform(0.1, 0.5) for o, p in zip(opens, prices)]
             
-            df = pd.DataFrame({
-                "Open": opens,
-                "High": highs,
-                "Low": lows,
-                "Close": prices
-            }, index=dates)
+            df = pd.DataFrame({"Open": opens, "High": highs, "Low": lows, "Close": prices}, index=dates)
         except Exception as e:
             print(f"Simulation Error: {e}")
 
-    # 3. تحويل العملة
     if df.empty:
         return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
         
@@ -131,8 +116,6 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
 
     return df
 
-
-# ================== التحليل الفني ==================
 @st.cache_data(ttl=300)
 def get_chart_and_technicals():
     try:
@@ -163,8 +146,6 @@ def get_chart_and_technicals():
     except Exception:
         return pd.DataFrame(), "تعذر جلب المؤشرات الفنية حالياً."
 
-
-# ================== الأخبار ==================
 @st.cache_data(ttl=600)
 def _get_cached_news():
     titles = []
@@ -181,8 +162,6 @@ def _get_cached_news():
             continue
     return "\n".join(titles[:6]) if titles else "لا توجد أخبار عاجلة حالياً."
 
-
-# ================== Gemini ==================
 @st.cache_data(ttl=3600)
 def _get_available_flash_models():
     available = []
@@ -203,7 +182,6 @@ def _get_available_flash_models():
             ordered.append(m)
     return ordered
 
-
 def _call_gemini_safe(prompt):
     last_error = ""
     for model_name in _get_available_flash_models():
@@ -217,7 +195,6 @@ def _call_gemini_safe(prompt):
             continue
     return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي. السبب: {last_error or 'غير معروف'}"
 
-
 def ask_ai_advisor(user_question, ounce, buy_24k, sell_24k, portfolio_rows):
     prompt = (
         "أنت حاسبة ذكية ومستشار مالي لمحفظة ذهب (دار السبائك - الكويت). أجب باختصار شديد وبالعربية:\n"
@@ -227,21 +204,17 @@ def ask_ai_advisor(user_question, ounce, buy_24k, sell_24k, portfolio_rows):
     )
     return _call_gemini_safe(prompt)
 
-
 def suggest_best_buy_zones(ounce, buy_24k, avg_cost, balance):
     _, tech_summary = get_chart_and_technicals()
     news_text = _get_cached_news()
     prompt = config.build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text)
     return _call_gemini_safe(prompt)
 
-
-# ================== التقارير ==================
 def _clean_telegram_token(raw):
     raw = (raw or "").strip().strip('"').strip("'")
     if "bot" in raw and "/" in raw:
         return next(iter(raw.split("bot")[-1].split("/")))
     return raw
-
 
 def generate_and_send_report(sheet_dashboard, send_notifications=False):
     data = get_live_gold()
@@ -265,11 +238,7 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
         else:
             tg_url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
             try:
-                res = requests.post(
-                    tg_url,
-                    json={"chat_id": config.CHAT_ID, "text": report_text[:4000], "parse_mode": "HTML"},
-                    timeout=15,
-                )
+                res = requests.post(tg_url, json={"chat_id": config.CHAT_ID, "text": report_text[:4000], "parse_mode": "HTML"}, timeout=15)
                 if res.status_code == 200:
                     status_notes.append("✅ تيليجرام: تم الإرسال.")
                 else:
@@ -284,10 +253,7 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
 
         try:
             encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", report_text)[:900])
-            wa_url = (
-                f"https://api.callmebot.com/whatsapp.php"
-                f"?phone={config.WHATSAPP_PHONE}&apikey={config.WHATSAPP_APIKEY}&text={encoded_msg}"
-            )
+            wa_url = f"https://api.callmebot.com/whatsapp.php?phone={config.WHATSAPP_PHONE}&apikey={config.WHATSAPP_APIKEY}&text={encoded_msg}"
             wa_res = requests.get(wa_url, timeout=15)
             status_notes.append("✅ واتساب: تم الإرسال." if wa_res.status_code == 200 else f"⚠️ واتساب: كود {wa_res.status_code}")
         except Exception as e:
