@@ -1,3 +1,15 @@
+import os
+from pathlib import Path
+import appdirs as ad
+
+# ✅ إصلاح مشكلة yfinance على Streamlit Cloud
+# إجبار المكتبة على استخدام مجلد قابل للكتابة لحفظ ملفات الكاش
+CACHE_DIR = ".cache"
+ad.user_cache_dir = lambda *args: CACHE_DIR
+Path(CACHE_DIR).mkdir(exist_ok=True)
+os.environ["YF_CACHE_DIR"] = CACHE_DIR
+
+# الآن يمكنك استيراد باقي المكتبات
 import re
 import time
 import streamlit as st
