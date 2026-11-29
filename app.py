@@ -60,6 +60,7 @@ if not st.session_state.authenticated:
             st.error("❌ الرقم السري غير صحيح")
     st.stop()
 
+
 @st.fragment(run_every=15)
 def live_sabaek_karats():
     try:
@@ -68,9 +69,8 @@ def live_sabaek_karats():
         buy_24k, sell_24k = data["buy_24k"], data["sell_24k"]
         k22, k21, k18 = data["k22"], data["k21"], data["k18"]
         k22_sell, k21_sell, k18_sell = data["k22_sell"], data["k21_sell"], data["k18_sell"]
-        
-        # تم تعديل السطر هنا لضمان ظهور الاسم الجديد
-        src_lbl = data.get("source", "AlSabaek Match") 
+
+        src_lbl = data.get("source", "AlSabaek Match")
 
         st.session_state["live_ounce"] = ounce
         st.session_state["live_buy_24k"] = buy_24k
@@ -102,19 +102,15 @@ def live_sabaek_karats():
             f'<span class="{color_cls}" style="font-size:0.95rem;">{arrow} {chp:+.2f}%</span></div>'
             '</div>'
             '<div class="karats-grid">'
-            # عيار 24
             f'<div class="karat-item"><div class="karat-name">عيار ٢٤</div>'
             f'<div class="karat-val buy-price">{buy_24k:.3f} د.ك</div>'
             f'<div class="karat-val sell-price">{sell_24k:.3f} د.ك</div></div>'
-            # عيار 22
             f'<div class="karat-item"><div class="karat-name">عيار ٢٢</div>'
             f'<div class="karat-val buy-price">{k22:.3f} د.ك</div>'
             f'<div class="karat-val sell-price">{k22_sell:.3f} د.ك</div></div>'
-            # عيار 21
             f'<div class="karat-item"><div class="karat-name">عيار ٢١</div>'
             f'<div class="karat-val buy-price">{k21:.3f} د.ك</div>'
             f'<div class="karat-val sell-price">{k21_sell:.3f} د.ك</div></div>'
-            # عيار 18
             f'<div class="karat-item"><div class="karat-name">عيار ١٨</div>'
             f'<div class="karat-val buy-price">{k18:.3f} د.ك</div>'
             f'<div class="karat-val sell-price">{k18_sell:.3f} د.ك</div></div>'
@@ -124,11 +120,13 @@ def live_sabaek_karats():
     except Exception as e:
         st.error(f"خطأ في تحديث العيارات: {e}")
 
+
 live_sabaek_karats()
 
 ounce = st.session_state.get("live_ounce", 0.0)
 buy_24k = st.session_state.get("live_buy_24k", 0.0)
 sell_24k = st.session_state.get("live_sell_24k", 0.0)
+
 
 def _extract_num(val_str):
     if val_str is None:
@@ -136,6 +134,7 @@ def _extract_num(val_str):
     clean_str = str(val_str).replace(",", "").replace("$", "").replace("د.ك", "").replace("ك", "").strip()
     nums = re.findall(r"[-+]?\d*\.?\d+", clean_str)
     return float(nums[0]) if nums else 0.0
+
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
@@ -149,6 +148,7 @@ def _get_portfolio_summary():
     market_value_kwd = padded[1]
     avg_cost = padded[3]
     return str(gold_balance), str(market_value_kwd), str(avg_cost)
+
 
 gold_balance_str, total_cost_str, avg_cost_str = _get_portfolio_summary()
 curr_grams = _extract_num(gold_balance_str)
