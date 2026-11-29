@@ -3,11 +3,13 @@ from pathlib import Path
 import appdirs as ad
 
 # ✅ إصلاح مشكلة yfinance على Streamlit Cloud
+# إجبار المكتبة على استخدام مجلد قابل للكتابة لحفظ ملفات الكاش
 CACHE_DIR = ".cache"
 ad.user_cache_dir = lambda *args: CACHE_DIR
 Path(CACHE_DIR).mkdir(exist_ok=True)
 os.environ["YF_CACHE_DIR"] = CACHE_DIR
 
+# الآن يمكنك استيراد باقي المكتبات
 import re
 import time
 import streamlit as st
@@ -19,6 +21,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
+# ✅ تحديث الـ CSS ليتناسب مع الوضع الداكن الجديد
 css_style = (
     "<style>"
     ".main { direction: rtl; text-align: right; }"
@@ -137,21 +140,30 @@ ounce = st.session_state.get("live_ounce", 0.0)
 buy_24k = st.session_state.get("live_buy_24k", 0.0)
 sell_24k = st.session_state.get("live_sell_24k", 0.0)
 
+# ✅ توحيد دوال التحويل: نستخدم _safe_float من views.py بدل تكرار الكود
 _safe_float = views._safe_float
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
     try:
-        row = sheet_dashboard.get("A15:E15", value_render_option="UNFORMATTED_VALUE")
+        # قراءة بيانات المحفظة من الصف 15 (الرصيد، القيمة السوقية، متوسط التكلفة)
+        row = sheet_dashboard.get("A15:D15", value_render_option="UNFORMATTED_VALUE")
+        vals = next(iter(row), []) if row else []
+        padded = (list(vals) + ["0", "0", "0", "0"])[:4]
+        gold_balance = padded[0]
+        market_value_kwd = padded[1]
+        avg_cost = padded[3]
+        
+        # ✅ قراءة الرصيد النقدي من الخانة B10 بناءً على الشيت الفعلي
+        try:
+            cash_val = sheet_dashboard.acell("B10", value_render_option="UNFORMATTED_VALUE").value
+            cash_balance = cash_val if cash_val else "0"
+        except Exception:
+            cash_balance = "0"
+            
+        return str(gold_balance), str(market_value_kwd), str(avg_cost), str(cash_balance)
     except Exception:
         return "0", "0", "0", "0"
-    vals = next(iter(row), []) if row else []
-    padded = (list(vals) + ["0", "0", "0", "0", "0"])[:5]
-    gold_balance = padded[0]
-    market_value_kwd = padded[1]
-    avg_cost = padded[3]
-    cash_balance = padded[4]  # ✅ رصيد الكاش من E15
-    return str(gold_balance), str(market_value_kwd), str(avg_cost), str(cash_balance)
 
 
 gold_balance_str, total_cost_str, avg_cost_str, cash_balance_str = _get_portfolio_summary()
@@ -169,6 +181,7 @@ if curr_grams > 0 and sell_24k > 0 and curr_avg > 0:
 else:
     net_pnl_kwd = 0.0
 
+# ✅ تمرير دالة مسح الكاش المحددة لـ views بدل مسح كل الكاش
 def _refresh_portfolio_cache():
     _get_portfolio_summary.clear()
 
@@ -180,12 +193,14 @@ page = st.radio(
 st.write("")
 
 if page == "🏠 الرئيسية والشموع":
+    # ✅ نمرر رصيد الكاش للدالة
     views.render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_cash, curr_avg, net_pnl_kwd)
 elif page == "🎯 مناطق الشراء":
     views.render_buy_zones(sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_grams)
 elif page == "🧮 الحاسبة والزكاة":
     views.render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg)
 elif page == "➕ صفقة":
+    # ✅ نمرر الدالة هنا
     views.render_add_trade(sheet_log, refresh_callback=_refresh_portfolio_cache)
 elif page == "📜 السجل":
     views.render_trade_log(sheet_log, refresh_callback=_refresh_portfolio_cache)
