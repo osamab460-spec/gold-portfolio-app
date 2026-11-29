@@ -9,8 +9,14 @@ import gspread
 from google import genai
 import yfinance as yf
 import pandas as pd
-from io import StringIO
 import config
+
+# محاولة استيراد مكتبة TradingView (إذا تم تثبيتها في requirements)
+try:
+    from tvDatafeed import TvDatafeed, Interval
+    TV_AVAILABLE = True
+except ImportError:
+    TV_AVAILABLE = False
 
 ai_client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"].strip())
 
@@ -61,59 +67,58 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
     
     df = pd.DataFrame()
     
-    # --- المصدر 1: yfinance (الأساسي) ---
-    try:
-        ticker = yf.Ticker("GC=F")
-        if timeframe == "1m":
-            hist = ticker.history(period="1d", interval="1m").tail(60)
-        elif timeframe == "10m":
-            raw_5m = ticker.history(period="2d", interval="5m")
-            if not raw_5m.empty:
-                hist = (
-                    raw_5m.resample("10min")
-                    .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"})
-                    .dropna()
-                    .tail(48)
-                )
-            else:
-                hist = raw_5m
-        elif timeframe == "15m":
-            hist = ticker.history(period="2d", interval="15m").tail(60)
-        elif timeframe == "1h":
-            hist = ticker.history(period="7d", interval="1h")
-        else:
-            hist = ticker.history(period="2mo", interval="1d")
+    # --- المصدر 1: TradingView (الأساسي والموثوق) ---
+    if TV_AVAILABLE:
+        try:
+            tv = TvDatafeed()
+            tf_map = {
+                "1m": Interval.in_1_minute,
+                "10m": Interval.in_10_minute,
+                "15m": Interval.in_15_minute,
+                "1h": Interval.in_1_hour,
+                "1d": Interval.in_daily
+            }
+            interval = tf_map.get(timeframe, Interval.in_1_minute)
+            
+            # جلب 60 شمعة
+            data = tv.get_hist(symbol='XAUUSD', exchange='OANDA', interval=interval, n_bars=60)
+            
+            if data is not None and not data.empty:
+                # tvdatafeed يرجع أعمدة صغيرة: open, high, low, close
+                df = data[['open', 'high', 'low', 'close']].copy()
+                df.columns = ['Open', 'High', 'Low', 'Close']
+                df.index = data.index
+        except Exception as e:
+            print(f"TVDatafeed Error: {e}")
 
-        if hist is not None and not hist.empty:
-            df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
-    except Exception as e:
-        print(f"YF Error: {e}")
-
-    # --- المصدر 2: Stooq (احتياطي للفواصل الطويلة) ---
+    # --- المصدر 2: yfinance (احتياطي) ---
     if df.empty:
         try:
-            # Stooq توفر بيانات يومية
-            stooq_url = "https://stooq.com/q/d/l/?s=xauusd&i=d"
-            stooq_res = requests.get(stooq_url, timeout=10)
-            if stooq_res.status_code == 200:
-                stooq_df = pd.read_csv(StringIO(stooq_res.text))
-                if not stooq_df.empty and "Close" in stooq_df.columns:
-                    stooq_df['Date'] = pd.to_datetime(stooq_df['Date'])
-                    stooq_df.set_index('Date', inplace=True)
-                    df = stooq_df[["Open", "High", "Low", "Close"]].tail(60)
-        except Exception as e:
-            print(f"Stooq Fallback Error: {e}")
+            ticker = yf.Ticker("GC=F")
+            if timeframe == "1m":
+                hist = ticker.history(period="1d", interval="1m").tail(60)
+            elif timeframe == "10m":
+                raw_5m = ticker.history(period="2d", interval="5m")
+                if not raw_5m.empty:
+                    hist = (
+                        raw_5m.resample("10min")
+                        .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"})
+                        .dropna()
+                        .tail(48)
+                    )
+                else:
+                    hist = raw_5m
+            elif timeframe == "15m":
+                hist = ticker.history(period="2d", interval="15m").tail(60)
+            elif timeframe == "1h":
+                hist = ticker.history(period="7d", interval="1h")
+            else:
+                hist = ticker.history(period="2mo", interval="1d")
 
-    # --- المصدر 3: TradingView (احتياطي للفواصل القصيرة) ---
-    if df.empty and timeframe in ["1m", "10m", "15m", "1h"]:
-        try:
-            # نستخدم واجهة TradingView لجلب البيانات
-            tv_map = {"1m": "1", "10m": "10", "15m": "15", "1h": "60"}
-            interval = tv_map.get(timeframe, "1")
-            url = f"https://scanner.tradingview.com/symbol?symbol=OANDA%3AXAUUSD&fields=close"
-            # ملاحظة: في حال فشل هذا، سيعود فارغاً ويظهر زر إعادة المحاولة
+            if hist is not None and not hist.empty:
+                df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
         except Exception as e:
-            print(f"TV Fallback Error: {e}")
+            print(f"YF Backup Error: {e}")
 
     # إذا فشل كل شيء، نرجع فارغاً
     if df is None or df.empty:
@@ -138,30 +143,34 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
 # ================== التحليل الفني ==================
 @st.cache_data(ttl=300)
 def get_chart_and_technicals():
-    hist = yf.Ticker("GC=F").history(period="1mo")
-    if hist is None or hist.empty:
-        return hist, "لا تتوفر بيانات تاريخية كافية حالياً."
+    # نستخدم yfinance هنا لأننا نحتاج تاريخ شهر كامل
+    try:
+        hist = yf.Ticker("GC=F").history(period="1mo")
+        if hist is None or hist.empty:
+            return hist, "لا تتوفر بيانات تاريخية كافية حالياً."
 
-    high_30d = round(float(hist["High"].max()), 2)
-    low_30d = round(float(hist["Low"].min()), 2)
-    sma_20 = round(float(hist["Close"].tail(20).mean()), 2)
+        high_30d = round(float(hist["High"].max()), 2)
+        low_30d = round(float(hist["Low"].min()), 2)
+        sma_20 = round(float(hist["Close"].tail(20).mean()), 2)
 
-    delta = hist["Close"].diff()
-    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-    last_loss = float(loss.iloc[-1]) if not pd.isna(loss.iloc[-1]) else 0.0
-    last_gain = float(gain.iloc[-1]) if not pd.isna(gain.iloc[-1]) else 0.0
+        delta = hist["Close"].diff()
+        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+        last_loss = float(loss.iloc[-1]) if not pd.isna(loss.iloc[-1]) else 0.0
+        last_gain = float(gain.iloc[-1]) if not pd.isna(gain.iloc[-1]) else 0.0
 
-    if last_loss == 0:
-        rsi = 100.0 if last_gain > 0 else 50.0
-    else:
-        rsi = round(100 - (100 / (1 + last_gain / last_loss)), 1)
+        if last_loss == 0:
+            rsi = 100.0 if last_gain > 0 else 50.0
+        else:
+            rsi = round(100 - (100 / (1 + last_gain / last_loss)), 1)
 
-    tech_summary = (
-        f"أعلى سعر 30 يوم: {high_30d}$ | أدنى سعر 30 يوم: {low_30d}$ | "
-        f"المتوسط المتحرك 20 يوم: {sma_20}$ | مؤشر القوة النسبية (RSI 14): {rsi}"
-    )
-    return hist, tech_summary
+        tech_summary = (
+            f"أعلى سعر 30 يوم: {high_30d}$ | أدنى سعر 30 يوم: {low_30d}$ | "
+            f"المتوسط المتحرك 20 يوم: {sma_20}$ | مؤشر القوة النسبية (RSI 14): {rsi}"
+        )
+        return hist, tech_summary
+    except Exception:
+        return pd.DataFrame(), "تعذر جلب المؤشرات الفنية حالياً."
 
 
 # ================== الأخبار ==================
@@ -185,7 +194,6 @@ def _get_cached_news():
 # ================== Gemini ==================
 @st.cache_data(ttl=3600)
 def _get_available_flash_models():
-    """يرجع قائمة نماذج flash المتاحة فعلياً من Google، مع fallback للقائمة الثابتة."""
     available = []
     try:
         for m in ai_client.models.list():
