@@ -10,5 +10,3 @@ pandas>=2.2.0
 plotly>=5.22.0
 appdirs
 setuptools
-websocket-client
-git+https://github.com/StreamAlpha/tvdatafeed.git
