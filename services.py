@@ -80,6 +80,14 @@ def get_live_gold():
     # معادلة حساب السعر بالدينار
     buy_24k = round((ounce / config.OUNCE_TO_GRAM) * config.KUWAIT_FACTOR, 3) if ounce > 0 else 0.0
     sell_24k = round(buy_24k - config.SELL_SPREAD_KWD, 3) if buy_24k > 0 else 0.0
+    
+    k22_buy = round(buy_24k * (22 / 24), 3)
+    k21_buy = round(buy_24k * (21 / 24), 3)
+    k18_buy = round(buy_24k * (18 / 24), 3)
+    
+    k22_sell = round(k22_buy - config.SELL_SPREAD_KWD, 3) if k22_buy > 0 else 0.0
+    k21_sell = round(k21_buy - config.SELL_SPREAD_KWD, 3) if k21_buy > 0 else 0.0
+    k18_sell = round(k18_buy - config.SELL_SPREAD_KWD, 3) if k18_buy > 0 else 0.0
 
     return {
         "ounce": ounce,
@@ -87,9 +95,12 @@ def get_live_gold():
         "chp": chp,
         "buy_24k": buy_24k,
         "sell_24k": sell_24k,
-        "k22": round(buy_24k * (22 / 24), 3),
-        "k21": round(buy_24k * (21 / 24), 3),
-        "k18": round(buy_24k * (18 / 24), 3),
+        "k22": k22_buy,
+        "k21": k21_buy,
+        "k18": k18_buy,
+        "k22_sell": k22_sell,
+        "k21_sell": k21_sell,
+        "k18_sell": k18_sell,
         "source": source_label,
     }
 
@@ -126,11 +137,10 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
 
     df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
 
-    # إزاحة الفيوتشرز إلى السبوت بحذر شديد (لتجنب تفريغ الشارت)
     if not df.empty and spot_ounce > 0:
         futures_last = float(df["Close"].iloc[-1])
         spread_offset = futures_last - spot_ounce
-        if abs(spread_offset) < 50: # نطبقها فقط إذا كان الفرق منطقياً
+        if abs(spread_offset) < 50:
             df = df - spread_offset
 
     if unit == "KWD":
@@ -249,7 +259,6 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
 
     status_notes = []
     if send_notifications and not report_text.startswith("⚠️"):
-        # ---------- Telegram ----------
         tg_token = _clean_telegram_token(st.secrets.get("TELEGRAM_TOKEN", ""))
         if not tg_token:
             status_notes.append("❌ تيليجرام: مفتاح TELEGRAM_TOKEN غير موجود.")
@@ -277,7 +286,6 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
             except Exception as e:
                 status_notes.append(f"❌ تيليجرام: {e}")
 
-        # ---------- WhatsApp (CallMeBot) ----------
         try:
             encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", report_text)[:900])
             wa_url = (
