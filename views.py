@@ -7,7 +7,6 @@ import streamlit.components.v1 as components
 import config
 import services
 
-# ==================== أدوات مشتركة ====================
 def _card(title, value, sub="", sub_color="#00E676"):
     sub_html = (
         f'<div style="color:{sub_color};font-size:0.85rem;font-weight:700;margin-top:2px;">{sub}</div>'
@@ -28,11 +27,7 @@ def _safe_float(value, default=0.0):
     except (TypeError, ValueError):
         return default
 
-# ==================== 1. الرئيسية والشموع ====================
-def render_home_and_chart(
-    gold_balance_str, total_cost_str, avg_cost_str, cash_balance, curr_avg, net_pnl_kwd
-):
-    # --- الشارت (نفس الكود السابق) ---
+def render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, cash_balance, curr_avg, net_pnl_kwd):
     c1, c2, c3 = st.columns(3)
     tf_label = c1.selectbox("الفاصل الزمني", ["1 دقيقة", "10 دقائق", "15 دقيقة", "ساعة", "يومي"])
     unit_label = c2.selectbox("العملة", ["دينار كويتي (د.ك)", "دولار ($)"])
@@ -89,7 +84,6 @@ def render_home_and_chart(
         except Exception as e:
             st.error(f"تعذر رسم الشارت: {e}")
 
-    # --- المخطط الدائري (جديد) ---
     st.divider()
     st.subheader("📊 توزيع الأصول (إدارة المخاطر)")
     gold_value = _safe_float(total_cost_str, 0.0)
@@ -98,7 +92,7 @@ def render_home_and_chart(
         fig_pie = go.Figure(data=[go.Pie(
             labels=['الذهب 🪙', 'السيولة النقدية 💵'],
             values=[gold_value, cash_balance],
-            hole=.5, # شكل الدونات
+            hole=.5, 
             marker_colors=['#E6C25A', '#00E676'],
             textinfo='label+percent',
             insidetextorientation='radial'
@@ -112,7 +106,6 @@ def render_home_and_chart(
     else:
         st.info("💡 قم بتسجيل صفقاتك أو إضافة رصيدك النقدي في الخانة E15 في Google Sheets لعرض المخطط الدائري.")
 
-    # --- ملخص المحفظة ---
     st.subheader("💼 ملخص محفظتي")
     avg_display = avg_cost_str if "د.ك" in str(avg_cost_str) else f"{avg_cost_str} د.ك"
     pnl_color = "#00E676" if net_pnl_kwd >= 0 else "#FF3D00"
@@ -131,10 +124,7 @@ def render_home_and_chart(
     )
     st.markdown(grid_html, unsafe_allow_html=True)
 
-
-# ==================== 2. مناطق الشراء ====================
 def render_buy_zones(sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_grams):
-    # (نفس الكود السابق - لا تغيير)
     st.subheader("🎯 اقتراح أفضل أسعار الشراء")
     if st.button("🔍 استخرج أفضل 3 مناطق شراء الآن"):
         st.info("⏳ جاري تحليل الشارت والأخبار...")
@@ -154,10 +144,7 @@ def render_buy_zones(sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_g
         rep = services.generate_and_send_report(sheet_dashboard, send_notifications=True)
         st.markdown(rep, unsafe_allow_html=True)
 
-
-# ==================== 3. الحاسبة والزكاة ====================
 def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
-    # (نفس الكود السابق - لا تغيير)
     st.subheader("🧮 محاكي تعديل المتوسط (ماذا لو اشتريت؟)")
     sim_grams = st.slider("الكمية المقترحة للشراء (بالجرام)", min_value=1, max_value=200, value=20, step=1)
     default_price = _safe_float(buy_24k, 0.0)
@@ -201,10 +188,7 @@ def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
     else:
         st.success(f"رصيدك ({curr_grams} جم) لم يبلغ النصاب الشرعي (85 جم) بعد.")
 
-
-# ==================== 4. تسجيل صفقة ====================
 def render_add_trade(sheet_log, refresh_callback=None):
-    # (نفس الكود السابق - لا تغيير)
     st.subheader("➕ تسجيل صفقة في دار السبائك")
     op_type = st.radio("نوع العملية", ["شراء", "بيع"], horizontal=True)
     grams = st.number_input("الوزن (بالجرام)", min_value=0.1, step=1.0, format="%.2f")
@@ -224,8 +208,6 @@ def render_add_trade(sheet_log, refresh_callback=None):
         except Exception as e:
             st.error(f"تعذر تسجيل العملية: {e}")
 
-
-# ==================== 5. سجل الصفقات ====================
 def render_trade_log(sheet_log, refresh_callback=None):
     st.subheader("📜 سجل صفقات محفظتي")
     all_rows = sheet_log.get_all_values()
@@ -252,8 +234,7 @@ def render_trade_log(sheet_log, refresh_callback=None):
         df_log = pd.DataFrame(records)
         st.dataframe(df_log, use_container_width=True, hide_index=True)
         
-        # ✅ إضافة زر تصدير CSV
-        csv = df_log.to_csv(index=False).encode('utf-8-sig') # utf-8-sig لدعم اللغة العربية في الإكسيل
+        csv = df_log.to_csv(index=False).encode('utf-8-sig')
         st.download_button(
             label="📥 تحميل السجل كملف Excel (CSV)",
             data=csv,
