@@ -2,6 +2,7 @@ import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
 from datetime import datetime
+import streamlit.components.v1 as components  # ✅ ضروري لشارت TradingView
 import config
 import services
 
@@ -23,7 +24,6 @@ def _card(title, value, sub="", sub_color="#00E676"):
 
 
 def _safe_float(value, default=0.0):
-    """تحويل آمن لأي قيمة نصية/رقمية إلى float."""
     try:
         return float(
             str(value)
@@ -43,93 +43,143 @@ def render_home_and_chart(
 ):
     c1, c2, c3 = st.columns(3)
     tf_label = c1.selectbox(
-        "الفاصل", ["1 دقيقة", "10 دقائق", "15 دقيقة", "ساعة", "يومي"]
+        "الفاصل الزمني", ["1 دقيقة", "10 دقائق", "15 دقيقة", "ساعة", "يومي"]
     )
-    tf_map = {
-        "1 دقيقة": "1m",
-        "10 دقائق": "10m",
-        "15 دقيقة": "15m",
-        "ساعة": "1h",
-        "يومي": "1d",
-    }
+    
     unit_label = c2.selectbox("العملة", ["دينار كويتي (د.ك)", "دولار ($)"])
     unit_code = "KWD" if "كويتي" in unit_label else "USD"
-    chart_style = c3.selectbox("الرسم", ["شموع يابانية 🕯️", "خطي ذهبي 📈"])
-    show_avg = st.checkbox("إظهار خط متوسط تكلفتي على الشارت", value=True)
+    
+    # ✅ خيار التبديل بين الشارتين
+    chart_engine = c3.selectbox(
+        "محرك الرسم", 
+        ["شارت تفاعلي (يظهر خط المتوسط)", "TradingView (بيانات حقيقية 100%)"]
+    )
+    
+    # خيار خط المتوسط (يظهر فقط في شارت Plotly)
+    show_avg = False
+    if "Plotly" in chart_engine or "تفاعلي" in chart_engine:
+        show_avg = st.checkbox("إظهار خط متوسط تكلفتي على الشارت", value=True)
 
-    try:
-        df_candles = services.get_candlestick_data(
-            timeframe=tf_map[tf_label], unit=unit_code
-        )
-        if df_candles.empty:
-            st.info("بيانات الشموع غير متاحة حالياً، يرجى تغيير الفاصل الزمني أو المحاولة لاحقاً.")
-            # ✅ زر إعادة المحاولة
-            if st.button("🔄 إعادة المحاولة الآن"):
+    st.write("") # مسافة
+
+    # --- الخيار الأول: TradingView Widget (بيانات حقيقية) ---
+    if "TradingView" in chart_engine:
+        tv_tf_map = {
+            "1 دقيقة": "1",
+            "10 دقائق": "10",
+            "15 دقيقة": "15",
+            "ساعة": "60",
+            "يومي": "D",
+        }
+        tv_interval = tv_tf_map[tf_label]
+        
+        tv_html = f"""
+        <div class="tradingview-widget-container" style="height: 380px; width: 100%;">
+          <div id="tradingview_12345" style="height: 100%;"></div>
+          <script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+          <script type="text/javascript">
+          new TradingView.widget(
+          {{
+          "autosize": true,
+          "symbol": "OANDA:XAUUSD",
+          "interval": "{tv_interval}",
+          "timezone": "Asia/Kuwait",
+          "theme": "dark",
+          "style": "1",
+          "locale": "ar",
+          "toolbar_bg": "#1C1C1E",
+          "enable_publishing": false,
+          "hide_legend": false,
+          "save_image": false,
+          "container_id": "tradingview_12345"
+        }}
+          );
+          </script>
+        </div>
+        """
+        components.html(tv_html, height=400)
+        st.info("ℹ️ شارت TradingView يعرض السعر الحقيقي 100%. لا يمكن إضافة خط متوسط التكلفة هنا بسبب قيود تقنية، يرجى التبديل لخيار 'شارت تفاعلي' لرؤية المتوسط.")
+
+    # --- الخيار الثاني: Plotly Chart (بيانات محاكاة + خط المتوسط) ---
+    else:
+        tf_map = {
+            "1 دقيقة": "1m",
+            "10 دقائق": "10m",
+            "15 دقيقة": "15m",
+            "ساعة": "1h",
+            "يومي": "1d",
+        }
+        chart_style = st.radio("نمط الشارت", ["شموع يابانية 🕯️", "خطي ذهبي 📈"], horizontal=True)
+        
+        try:
+            df_candles = services.get_candlestick_data(
+                timeframe=tf_map[tf_label], unit=unit_code
+            )
+            if df_candles.empty:
+                st.warning("جاري تحميل البيانات...")
+                if st.button("🔄 إعادة المحاولة الآن"):
+                    services.get_candlestick_data.clear()
+                    st.rerun()
+            else:
+                if chart_style == "شموع يابانية 🕯️":
+                    trace = go.Candlestick(
+                        x=df_candles.index,
+                        open=df_candles["Open"],
+                        high=df_candles["High"],
+                        low=df_candles["Low"],
+                        close=df_candles["Close"],
+                        increasing_line_color="#00E676",
+                        decreasing_line_color="#FF3D00",
+                        name="السعر",
+                    )
+                else:
+                    trace = go.Scatter(
+                        x=df_candles.index,
+                        y=df_candles["Close"],
+                        mode="lines+markers",
+                        line=dict(color="#E6C25A", width=2.5),
+                        marker=dict(size=4, color="#FFD700"),
+                        fill="tozeroy",
+                        fillcolor="rgba(230, 194, 90, 0.12)",
+                        name="السعر",
+                    )
+                fig = go.Figure(data=[trace])
+
+                # إضافة خط متوسط التكلفة (فقط في Plotly)
+                if show_avg and unit_code == "KWD" and curr_avg > 0:
+                    fig.add_hline(
+                        y=curr_avg,
+                        line_dash="dash",
+                        line_color="#FFD700",
+                        line_width=1.8,
+                        annotation_text=f"متوسطك: {curr_avg:.3f}",
+                        annotation_position="top right",
+                        annotation_font_color="#FFD700",
+                    )
+
+                fig.update_layout(
+                    template="plotly_dark",
+                    paper_bgcolor="#1C1C1E",
+                    plot_bgcolor="#141416",
+                    height=360,
+                    margin=dict(l=8, r=8, t=25, b=8),
+                    xaxis_rangeslider_visible=False,
+                    dragmode="pan",
+                    yaxis=dict(autorange=True, fixedrange=False),
+                )
+                plotly_cfg = {
+                    "displayModeBar": True,
+                    "scrollZoom": True,
+                    "modeBarButtonsToAdd": ["drawline", "drawopenpath", "eraseshape"],
+                }
+                st.plotly_chart(fig, use_container_width=True, config=plotly_cfg)
+        except Exception as e:
+            st.error(f"تعذر رسم الشارت: {e}")
+            if st.button("🔄 إعادة المحاولة"):
                 services.get_candlestick_data.clear()
                 st.rerun()
-        else:
-            if chart_style == "شموع يابانية 🕯️":
-                trace = go.Candlestick(
-                    x=df_candles.index,
-                    open=df_candles["Open"],
-                    high=df_candles["High"],
-                    low=df_candles["Low"],
-                    close=df_candles["Close"],
-                    increasing_line_color="#00E676",
-                    decreasing_line_color="#FF3D00",
-                    name="السعر",
-                )
-            else:
-                trace = go.Scatter(
-                    x=df_candles.index,
-                    y=df_candles["Close"],
-                    mode="lines+markers",
-                    line=dict(color="#E6C25A", width=2.5),
-                    marker=dict(size=4, color="#FFD700"),
-                    fill="tozeroy",
-                    fillcolor="rgba(230, 194, 90, 0.12)",
-                    name="السعر",
-                )
-            fig = go.Figure(data=[trace])
 
-            # إضافة خط متوسط التكلفة
-            if show_avg and unit_code == "KWD" and curr_avg > 0:
-                fig.add_hline(
-                    y=curr_avg,
-                    line_dash="dash",
-                    line_color="#FFD700",
-                    line_width=1.8,
-                    annotation_text=f"متوسطك: {curr_avg:.3f}",
-                    annotation_position="top right",
-                    annotation_font_color="#FFD700",
-                )
-
-            fig.update_layout(
-                template="plotly_dark",
-                paper_bgcolor="#1C1C1E",
-                plot_bgcolor="#141416",
-                height=360,
-                margin=dict(l=8, r=8, t=25, b=8),
-                xaxis_rangeslider_visible=False,
-                dragmode="pan",
-                yaxis=dict(autorange=True, fixedrange=False),
-            )
-            plotly_cfg = {
-                "displayModeBar": True,
-                "scrollZoom": True,
-                "modeBarButtonsToAdd": [
-                    "drawline",
-                    "drawopenpath",
-                    "eraseshape",
-                ],
-            }
-            st.plotly_chart(fig, use_container_width=True, config=plotly_cfg)
-    except Exception as e:
-        st.error(f"تعذر رسم الشارت: {e}")
-        if st.button("🔄 إعادة المحاولة"):
-            services.get_candlestick_data.clear()
-            st.rerun()
-
+    # --- ملخص المحفظة ---
     st.subheader("💼 ملخص محفظتي")
     avg_display = (
         avg_cost_str if "د.ك" in str(avg_cost_str) else f"{avg_cost_str} د.ك"
@@ -196,7 +246,6 @@ def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
         value=20,
         step=1,
     )
-    # حماية: إذا كان buy_24k غير صالح نستخدم 36.300 كقيمة افتراضية
     default_price = _safe_float(buy_24k, 0.0)
     if default_price <= 0:
         default_price = 36.300
@@ -239,22 +288,15 @@ def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
 
     st.divider()
     st.subheader("🕌 حاسبة زكاة الذهب التلقائية")
-
-    # ✅ تحقق من صلاحية سعر البيع قبل الحساب
     sell_price = _safe_float(sell_24k, 0.0)
 
     if curr_grams >= config.ZAKAT_NISAB_GRAMS:
         if sell_price <= 0:
-            st.warning(
-                "⚠️ تعذر جلب سعر البيع الآن، لا يمكن حساب قيمة الزكاة النقدية. "
-                "جرّب تحديث الصفحة بعد قليل."
-            )
+            st.warning("⚠️ تعذر جلب سعر البيع الآن، لا يمكن حساب قيمة الزكاة النقدية.")
         else:
             zakat_grams = round(curr_grams * config.ZAKAT_RATE, 3)
             zakat_kwd = round(zakat_grams * sell_price, 3)
-            st.warning(
-                f"رصيدك ({curr_grams} جم) بلغ النصاب الشرعي (85 جم عيار 24)."
-            )
+            st.warning(f"رصيدك ({curr_grams} جم) بلغ النصاب الشرعي (85 جم عيار 24).")
             zakat_html = (
                 '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;direction:rtl;margin-top:8px;">'
                 + _card("🕌 مقدار الزكاة (بالجرام)", f"{zakat_grams} جم")
@@ -263,28 +305,20 @@ def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
             )
             st.markdown(zakat_html, unsafe_allow_html=True)
     else:
-        st.success(
-            f"رصيدك ({curr_grams} جم) لم يبلغ النصاب الشرعي (85 جم) بعد."
-        )
+        st.success(f"رصيدك ({curr_grams} جم) لم يبلغ النصاب الشرعي (85 جم) بعد.")
 
 
 # ==================== 4. تسجيل صفقة ====================
-# ✅ نستقبل دالة مسح الكاش المحددة من app.py
 def render_add_trade(sheet_log, refresh_callback=None):
     st.subheader("➕ تسجيل صفقة في دار السبائك")
     op_type = st.radio("نوع العملية", ["شراء", "بيع"], horizontal=True)
-    grams = st.number_input(
-        "الوزن (بالجرام)", min_value=0.1, step=1.0, format="%.2f"
-    )
-
+    grams = st.number_input("الوزن (بالجرام)", min_value=0.1, step=1.0, format="%.2f")
     price_mode = st.radio(
         "طريقة الإدخال",
         ["سعر الجرام (د.ك)", "إجمالي الفاتورة (د.ك)"],
         horizontal=True,
     )
-    price_input = st.number_input(
-        "القيمة (د.ك)", min_value=0.001, step=0.1, format="%.3f"
-    )
+    price_input = st.number_input("القيمة (د.ك)", min_value=0.001, step=0.1, format="%.3f")
 
     if st.button("✅ تسجيل العملية الآن"):
         if price_mode == "إجمالي الفاتورة (د.ك)":
@@ -298,12 +332,9 @@ def render_add_trade(sheet_log, refresh_callback=None):
                 [today_str, op_type, final_price, grams],
                 value_input_option="USER_ENTERED",
             )
-            # ✅ استخدام الكاش المحدد فقط
             if refresh_callback:
                 refresh_callback()
-            st.success(
-                f"تم تسجيل {op_type} {grams} جم بسعر {final_price} د.ك بنجاح!"
-            )
+            st.success(f"تم تسجيل {op_type} {grams} جم بسعر {final_price} د.ك بنجاح!")
         except Exception as e:
             st.error(f"تعذر تسجيل العملية: {e}")
 
@@ -324,32 +355,25 @@ def render_trade_log(sheet_log, refresh_callback=None):
                 except ValueError:
                     tot = 0.0
                 is_buy = "شراء" in str(op_val).replace("أ", "ا").strip()
-                records.append(
-                    {
-                        "التاريخ": date_val,
-                        "العملية": f"🟢 {op_val}" if is_buy else f"🔴 {op_val}",
-                        "السعر (د.ك)": price_val,
-                        "الوزن (جم)": grams_val,
-                        "الإجمالي (د.ك)": f"{tot:,.3f}",
-                    }
-                )
-        st.dataframe(
-            pd.DataFrame(records), use_container_width=True, hide_index=True
-        )
+                records.append({
+                    "التاريخ": date_val,
+                    "العملية": f"🟢 {op_val}" if is_buy else f"🔴 {op_val}",
+                    "السعر (د.ك)": price_val,
+                    "الوزن (جم)": grams_val,
+                    "الإجمالي (د.ك)": f"{tot:,.3f}",
+                })
+        st.dataframe(pd.DataFrame(records), use_container_width=True, hide_index=True)
     else:
         st.info("لا توجد صفقات مسجلة في السجل حتى الآن.")
 
     st.divider()
     if st.button("🗑️ حذف آخر صفقة مسجلة") and len(all_rows) > 1:
         last_idx = len(all_rows)
-        while last_idx > 1 and not any(
-            str(c).strip() for c in all_rows[last_idx - 1]
-        ):
+        while last_idx > 1 and not any(str(c).strip() for c in all_rows[last_idx - 1]):
             last_idx -= 1
         if last_idx > 1:
             try:
                 sheet_log.delete_rows(last_idx)
-                # ✅ استخدام الكاش المحدد فقط
                 if refresh_callback:
                     refresh_callback()
                 st.warning("تم حذف آخر صفقة وتحديث الرصيد!")
