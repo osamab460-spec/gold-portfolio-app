@@ -143,24 +143,18 @@ _safe_float = views._safe_float
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
     try:
-        # ✅ قراءة النطاق A10:E15 كاملاً في طلب واحد (أسرع وأكثر موثوقية)
-        data = sheet_dashboard.get("A10:E15", value_render_option="UNFORMATTED_VALUE")
+        # ✅ قراءة الخلايا الصحيحة بناءً على ملف الإكسيل الخاص بك
+        gold_val = sheet_dashboard.acell("A15", value_render_option="UNFORMATTED_VALUE").value
+        mkt_val = sheet_dashboard.acell("B15", value_render_option="UNFORMATTED_VALUE").value
+        avg_val = sheet_dashboard.acell("D15", value_render_option="UNFORMATTED_VALUE").value
+        cash_val = sheet_dashboard.acell("C10", value_render_option="UNFORMATTED_VALUE").value
         
-        gold_balance, market_value_kwd, avg_cost, cash_balance = "0", "0", "0", "0"
-        
-        if data:
-            # 1. قراءة رصيد الكاش من B10 (الصف الأول في النطاق، العمود الثاني)
-            if len(data) > 0 and len(data[0]) > 1:
-                cash_balance = data[0][1] if data[0][1] is not None else "0"
-            
-            # 2. قراءة بيانات المحفظة من الصف 15 (الصف السادس في النطاق)
-            if len(data) > 5:
-                row15 = data[5]
-                if len(row15) > 0: gold_balance = row15[0] if row15[0] is not None else "0"
-                if len(row15) > 1: market_value_kwd = row15[1] if row15[1] is not None else "0"
-                if len(row15) > 3: avg_cost = row15[3] if row15[3] is not None else "0"
-                
-        return str(gold_balance), str(market_value_kwd), str(avg_cost), str(cash_balance)
+        return (
+            str(gold_val if gold_val else "0"),
+            str(mkt_val if mkt_val else "0"),
+            str(avg_val if avg_val else "0"),
+            str(cash_val if cash_val else "0")
+        )
     except Exception as e:
         print(f"Error reading sheet: {e}")
         return "0", "0", "0", "0"
