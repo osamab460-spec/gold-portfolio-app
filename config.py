@@ -2,15 +2,25 @@ import os
 import pytz
 import streamlit as st
 
-def _get_secret(key, default=""):
-    """يقرأ القيمة من st.secrets أولاً ثم من متغيرات البيئة، مع تنظيف آمن."""
+
+def _get_secret(key, required=True):
+    """
+    يقرأ القيمة من st.secrets أولاً ثم من متغيرات البيئة، مع تنظيف آمن.
+    يرفع استثناءً إذا كانت القيمة مطلوبة وغير موجودة.
+    """
     try:
         val = st.secrets.get(key, None)
-        if val is not None:
+        if val is not None and str(val).strip():
             return str(val).strip()
     except Exception:
         pass
-    return str(os.environ.get(key, default)).strip()
+    val = os.environ.get(key, "")
+    if not val and required:
+        raise RuntimeError(
+            f"❌ المفتاح '{key}' غير موجود في secrets أو متغيرات البيئة."
+        )
+    return str(val).strip()
+
 
 # ================= إعدادات Google Sheets =================
 SPREADSHEET_ID = "11s82rxEoX0TwGgzyp8LTYC2XeWJK9Jp3hk_KS14szuo"
@@ -18,11 +28,11 @@ SHEET_DASHBOARD_NAME = "لوحة التحليل العام"
 SHEET_LOG_NAME = "سجل العمليات"
 SHEET_ALERTS_NAME = "التنبيهات"
 
-# ================= إعدادات التنبيهات =================
-CHAT_ID = _get_secret("CHAT_ID", "7342639951")
-WHATSAPP_PHONE = _get_secret("WHATSAPP_PHONE", "96597894119")
-WHATSAPP_APIKEY = _get_secret("WHATSAPP_APIKEY", "9510859")
-NTFY_TOPIC = _get_secret("NTFY_TOPIC", "semsem_gold_kw_99")
+# ================= إعدادات التنبيهات (بدون قيم افتراضية مكشوفة) =================
+CHAT_ID = _get_secret("CHAT_ID", required=False)
+WHATSAPP_PHONE = _get_secret("WHATSAPP_PHONE", required=False)
+WHATSAPP_APIKEY = _get_secret("WHATSAPP_APIKEY", required=False)
+NTFY_TOPIC = _get_secret("NTFY_TOPIC", required=False)
 
 KUWAIT_TZ = pytz.timezone("Asia/Kuwait")
 
@@ -42,18 +52,46 @@ RSS_HEADERS = {
 
 # ================= معادلات التسعير (دار السبائك - الكويت) =================
 OUNCE_TO_GRAM = 31.1035
-KUWAIT_FACTOR = 0.31699
+KUWAIT_FACTOR = 0.3145          # ✅ القيمة الموحدة
 SELL_SPREAD_KWD = 0.295
 ZAKAT_NISAB_GRAMS = 85.0
 ZAKAT_RATE = 0.025
 
-# ================= نماذج Gemini المتاحة (تم التحديث للنماذج الحديثة) =================
-# تم إزالة gemini-2.0-flash و gemini-2.5-flash لأنها لم تعد مدعومة للمشاريع الجديدة
+
+def compute_prices(ounce):
+    """
+    حساب أسعار البيع والشراء لجميع العيارات من سعر الأونصة.
+    تُستخدم في services.py و cron_worker.py لضمان الاتساق.
+    """
+    if not ounce or ounce <= 0:
+        return {
+            "buy_24k": 0.0, "sell_24k": 0.0,
+            "k22": 0.0, "k21": 0.0, "k18": 0.0,
+            "k22_sell": 0.0, "k21_sell": 0.0, "k18_sell": 0.0,
+        }
+    gram_usd = ounce / OUNCE_TO_GRAM
+    buy_24k = round(gram_usd * KUWAIT_FACTOR, 3)
+    sell_24k = round(buy_24k - SELL_SPREAD_KWD, 3)
+
+    return {
+        "buy_24k": buy_24k,
+        "sell_24k": sell_24k,
+        "k22": round(buy_24k * (22 / 24), 3),
+        "k21": round(buy_24k * (21 / 24), 3),
+        "k18": round(buy_24k * (18 / 24), 3),
+        "k22_sell": round(sell_24k * (22 / 24), 3),
+        "k21_sell": round(sell_24k * (21 / 24), 3),
+        "k18_sell": round(sell_24k * (18 / 24), 3),
+    }
+
+
+# ================= نماذج Gemini المتاحة =================
 GEMINI_MODELS = [
-    "gemini-3.8-flash",       # النموذج الموصى به في رسالة الخطأ
-    "gemini-3.5-flash-lite",  # بديل سريع واقتصادي للمشاريع الجديدة
-    "gemini-3.5-flash",       # خيار إضافي مستقر
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-1.5-flash",
 ]
+
 
 def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text):
     return (
@@ -71,6 +109,7 @@ def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news
         "   - الدفعة الثالثة (قاع قوي/قنص): السعر بالدولار + السعر بالكويتي + نسبة السيولة المقترحة.\n"
         "3. نصيحة لإدارة المخاطر بناءً على الأخبار القادمة."
     )
+
 
 def build_report_prompt(now_kw, ounce, ch, chp, buy_24k, portfolio_text, targets_text, news_text):
     return (
