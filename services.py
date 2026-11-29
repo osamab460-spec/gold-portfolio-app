@@ -11,17 +11,6 @@ import yfinance as yf
 import pandas as pd
 import config
 
-# ==========================================
-# محاولة استيراد مكتبة TradingView بأمان
-# ==========================================
-try:
-    from tvDatafeed import TvDatafeed, Interval
-    TV_AVAILABLE = True
-except Exception as e:
-    print(f"tvdatafeed not available: {e}")
-    TV_AVAILABLE = False
-    TvDatafeed, Interval = None, None
-
 ai_client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"].strip())
 
 
@@ -63,14 +52,14 @@ def get_live_gold():
     }
 
 
-# ================== الشموع (نظام حماية مزدوج) ==================
+# ================== الشموع (yfinance فقط) ==================
 @st.cache_data(ttl=30)
 def get_candlestick_data(timeframe="1m", unit="KWD"):
     spot_data = get_live_gold()
     spot_ounce = spot_data["ounce"]
+    
     df = pd.DataFrame()
-
-    # --- المحاولة الأولى: yfinance (الأساسي) ---
+    
     try:
         ticker = yf.Ticker("GC=F")
         if timeframe == "1m":
@@ -95,39 +84,15 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
     except Exception as e:
         print(f"YF Error: {e}")
 
-    # --- المحاولة الثانية: tvdatafeed (الاحتياطي) ---
-    if df.empty and TV_AVAILABLE:
-        try:
-            tv = TvDatafeed()
-            tf_map = {
-                "1m": Interval.in_1_minute,
-                "10m": Interval.in_10_minute,
-                "15m": Interval.in_15_minute,
-                "1h": Interval.in_1_hour,
-                "1d": Interval.in_daily
-            }
-            interval = tf_map.get(timeframe, Interval.in_1_minute)
-            data = tv.get_hist(symbol='XAUUSD', exchange='OANDA', interval=interval, n_bars=60)
-            
-            if data is not None and not data.empty:
-                df = data[['open', 'high', 'low', 'close']].copy()
-                df.columns = ['Open', 'High', 'Low', 'Close']
-                df.index = data.index
-        except Exception as e:
-            print(f"TVDatafeed Error: {e}")
-
-    # إذا فشل كل شيء، نرجع فارغاً
     if df is None or df.empty:
         return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
 
-    # تعديل فروق الأسعار (إذا كان السعر الفوري متاحاً)
     if not df.empty and spot_ounce > 0:
         futures_last = float(df["Close"].iloc[-1])
         spread_offset = futures_last - spot_ounce
         if abs(spread_offset) < 50:
             df = df - spread_offset
 
-    # تحويل العملة
     if unit == "KWD":
         df = (df * (config.KUWAIT_FACTOR / config.OUNCE_TO_GRAM)).round(3)
     else:
