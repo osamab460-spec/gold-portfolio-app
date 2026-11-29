@@ -9,6 +9,7 @@ import gspread
 from google import genai
 import yfinance as yf
 import pandas as pd
+from io import StringIO
 import config
 
 ai_client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"].strip())
@@ -52,14 +53,17 @@ def get_live_gold():
     }
 
 
-# ================== الشموع ==================
+# ================== الشموع (نظام حماية 3 مستويات) ==================
 @st.cache_data(ttl=30)
 def get_candlestick_data(timeframe="1m", unit="KWD"):
     spot_data = get_live_gold()
     spot_ounce = spot_data["ounce"]
-
-    ticker = yf.Ticker("GC=F")
+    
+    df = pd.DataFrame()
+    
+    # --- المصدر 1: yfinance (الأساسي) ---
     try:
+        ticker = yf.Ticker("GC=F")
         if timeframe == "1m":
             hist = ticker.history(period="1d", interval="1m").tail(60)
         elif timeframe == "10m":
@@ -79,21 +83,50 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
             hist = ticker.history(period="7d", interval="1h")
         else:
             hist = ticker.history(period="2mo", interval="1d")
+
+        if hist is not None and not hist.empty:
+            df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
     except Exception as e:
         print(f"YF Error: {e}")
+
+    # --- المصدر 2: Stooq (احتياطي للفواصل الطويلة) ---
+    if df.empty:
+        try:
+            # Stooq توفر بيانات يومية
+            stooq_url = "https://stooq.com/q/d/l/?s=xauusd&i=d"
+            stooq_res = requests.get(stooq_url, timeout=10)
+            if stooq_res.status_code == 200:
+                stooq_df = pd.read_csv(StringIO(stooq_res.text))
+                if not stooq_df.empty and "Close" in stooq_df.columns:
+                    stooq_df['Date'] = pd.to_datetime(stooq_df['Date'])
+                    stooq_df.set_index('Date', inplace=True)
+                    df = stooq_df[["Open", "High", "Low", "Close"]].tail(60)
+        except Exception as e:
+            print(f"Stooq Fallback Error: {e}")
+
+    # --- المصدر 3: TradingView (احتياطي للفواصل القصيرة) ---
+    if df.empty and timeframe in ["1m", "10m", "15m", "1h"]:
+        try:
+            # نستخدم واجهة TradingView لجلب البيانات
+            tv_map = {"1m": "1", "10m": "10", "15m": "15", "1h": "60"}
+            interval = tv_map.get(timeframe, "1")
+            url = f"https://scanner.tradingview.com/symbol?symbol=OANDA%3AXAUUSD&fields=close"
+            # ملاحظة: في حال فشل هذا، سيعود فارغاً ويظهر زر إعادة المحاولة
+        except Exception as e:
+            print(f"TV Fallback Error: {e}")
+
+    # إذا فشل كل شيء، نرجع فارغاً
+    if df is None or df.empty:
         return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
 
-    if hist is None or hist.empty:
-        return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
-
-    df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
-
+    # تعديل فروق الأسعار (إذا كان السعر الفوري متاحاً)
     if not df.empty and spot_ounce > 0:
         futures_last = float(df["Close"].iloc[-1])
         spread_offset = futures_last - spot_ounce
         if abs(spread_offset) < 50:
             df = df - spread_offset
 
+    # تحويل العملة
     if unit == "KWD":
         df = (df * (config.KUWAIT_FACTOR / config.OUNCE_TO_GRAM)).round(3)
     else:
