@@ -13,7 +13,6 @@ import config
 
 ai_client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"].strip())
 
-# ================== Google Sheets ==================
 @st.cache_resource
 def init_sheets():
     creds_dict = json.loads(st.secrets["GOOGLE_CREDENTIALS"])
@@ -21,14 +20,13 @@ def init_sheets():
     sh = gc.open_by_key(config.SPREADSHEET_ID)
     return sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
 
-# ================== السعر الحي ==================
 @st.cache_data(ttl=15)
 def get_live_gold():
     ounce = 0.0
     prev_close = 0.0
     source_label = "SPOT XAU/USD"
 
-    # 1) TradingView Scanner API
+    # 1) TradingView
     try:
         tv_url = "https://scanner.tradingview.com/symbol"
         payload = {
@@ -49,7 +47,7 @@ def get_live_gold():
     except Exception:
         pass
 
-    # 2) PAXG كبديل
+    # 2) PAXG
     if ounce <= 0:
         try:
             hist_p = yf.Ticker("PAXG-USD").history(period="2d", interval="1m")
@@ -60,7 +58,7 @@ def get_live_gold():
         except Exception:
             pass
 
-    # 3) GC=F كبديل أخير
+    # 3) GC=F
     if ounce <= 0:
         try:
             hist_1d = yf.Ticker("GC=F").history(period="2d", interval="1m")
@@ -77,7 +75,6 @@ def get_live_gold():
     ch = round(ounce - prev_close, 3)
     chp = round((ch / prev_close) * 100, 2) if prev_close else 0.0
 
-    # معادلة حساب السعر بالدينار
     buy_24k = round((ounce / config.OUNCE_TO_GRAM) * config.KUWAIT_FACTOR, 3) if ounce > 0 else 0.0
     sell_24k = round(buy_24k - config.SELL_SPREAD_KWD, 3) if buy_24k > 0 else 0.0
     
@@ -104,7 +101,6 @@ def get_live_gold():
         "source": source_label,
     }
 
-# ================== الشموع ==================
 @st.cache_data(ttl=30)
 def get_candlestick_data(timeframe="1m", unit="KWD"):
     spot_data = get_live_gold()
@@ -150,7 +146,6 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
         
     return df
 
-# ================== التحليل الفني ==================
 @st.cache_data(ttl=300)
 def get_chart_and_technicals():
     hist = yf.Ticker("GC=F").history(period="1mo")
@@ -178,7 +173,6 @@ def get_chart_and_technicals():
     )
     return hist, tech_summary
 
-# ================== الأخبار ==================
 @st.cache_data(ttl=600)
 def _get_cached_news():
     titles = []
@@ -195,7 +189,6 @@ def _get_cached_news():
             continue
     return "\n".join(titles[:6]) if titles else "لا توجد أخبار عاجلة حالياً."
 
-# ================== Gemini ==================
 @st.cache_data(ttl=3600)
 def _get_available_flash_models():
     models = list(config.GEMINI_MODELS)
@@ -236,7 +229,6 @@ def suggest_best_buy_zones(ounce, buy_24k, avg_cost, balance):
     prompt = config.build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text)
     return _call_gemini_safe(prompt)
 
-# ================== التقارير ==================
 def _clean_telegram_token(raw):
     raw = (raw or "").strip().strip('"').strip("'")
     if "bot" in raw and "/" in raw:
