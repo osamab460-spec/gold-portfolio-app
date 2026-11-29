@@ -63,6 +63,10 @@ def render_home_and_chart(
         )
         if df_candles.empty:
             st.info("بيانات الشموع غير متاحة حالياً، يرجى تغيير الفاصل الزمني.")
+            # ✅ زر إعادة المحاولة
+            if st.button("🔄 إعادة المحاولة"):
+                services.get_candlestick_data.clear()
+                st.rerun()
         else:
             if chart_style == "شموع يابانية 🕯️":
                 trace = go.Candlestick(
@@ -122,6 +126,9 @@ def render_home_and_chart(
             st.plotly_chart(fig, use_container_width=True, config=plotly_cfg)
     except Exception as e:
         st.error(f"تعذر رسم الشارت: {e}")
+        if st.button("🔄 إعادة المحاولة"):
+            services.get_candlestick_data.clear()
+            st.rerun()
 
     st.subheader("💼 ملخص محفظتي")
     avg_display = (
@@ -262,7 +269,8 @@ def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
 
 
 # ==================== 4. تسجيل صفقة ====================
-def render_add_trade(sheet_log):
+# ✅ نستقبل دالة مسح الكاش المحددة من app.py
+def render_add_trade(sheet_log, refresh_callback=None):
     st.subheader("➕ تسجيل صفقة في دار السبائك")
     op_type = st.radio("نوع العملية", ["شراء", "بيع"], horizontal=True)
     grams = st.number_input(
@@ -290,7 +298,9 @@ def render_add_trade(sheet_log):
                 [today_str, op_type, final_price, grams],
                 value_input_option="USER_ENTERED",
             )
-            st.cache_data.clear()
+            # ✅ استخدام الكاش المحدد فقط
+            if refresh_callback:
+                refresh_callback()
             st.success(
                 f"تم تسجيل {op_type} {grams} جم بسعر {final_price} د.ك بنجاح!"
             )
@@ -299,7 +309,7 @@ def render_add_trade(sheet_log):
 
 
 # ==================== 5. سجل الصفقات ====================
-def render_trade_log(sheet_log):
+def render_trade_log(sheet_log, refresh_callback=None):
     st.subheader("📜 سجل صفقات محفظتي")
     all_rows = sheet_log.get_all_values()
     if len(all_rows) > 1:
@@ -339,7 +349,9 @@ def render_trade_log(sheet_log):
         if last_idx > 1:
             try:
                 sheet_log.delete_rows(last_idx)
-                st.cache_data.clear()
+                # ✅ استخدام الكاش المحدد فقط
+                if refresh_callback:
+                    refresh_callback()
                 st.warning("تم حذف آخر صفقة وتحديث الرصيد!")
                 st.rerun()
             except Exception as e:
