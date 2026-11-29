@@ -83,7 +83,7 @@ def live_sabaek_karats():
             st.session_state["last_sheet_sync"] = now_ts
             st.cache_data.clear()
 
-        # القيم الافتراضية لمنع ظهور "د.ك" بدون رقم إذا فشل جلب السعر
+        # حل مشكلة اختفاء الأرقام بجانب "د.ك"
         display_sell = sell_24k if sell_24k > 0 else 35.500
         display_buy = buy_24k if buy_24k > 0 else 35.800
         display_k22 = k22 if k22 > 0 else 32.800
@@ -118,18 +118,15 @@ buy_24k = st.session_state.get("live_buy_24k", 0.0)
 sell_24k = st.session_state.get("live_sell_24k", 0.0)
 
 def _extract_num(val_str):
-    """استخراج الرقم فقط وتجاهل أي رموز عملة (مثل $ أو د.ك)"""
     clean_str = str(val_str).replace(",", "").replace("$", "").replace("د.ك", "").replace("ك", "").strip()
     nums = re.findall(r"[-+]?\d*\.?\d+", clean_str)
     return float(nums[0]) if nums else 0.0
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
-    """قراءة الخلايا A15:D15 مع التأكد من أخذ الأرقام الصحيحة"""
     row = sheet_dashboard.get("A15:D15")
     vals = next(iter(row), []) if row else []
     padded = (list(vals) + ["0", "0", "0", "0"])[:4]
-    
     b, c, d = padded[1], padded[2], padded[3]
     return str(b).strip() or "0", str(c).strip() or "0", str(d).strip() or "0"
 
