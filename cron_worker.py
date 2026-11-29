@@ -11,11 +11,8 @@ from google import genai
 import yfinance as yf
 import config
 
-
-# =================== تهيئة آمنة ===================
 def _env(key, default=""):
     return str(os.environ.get(key, default)).strip().strip('"').strip("'")
-
 
 GEMINI_API_KEY = _env("GEMINI_API_KEY")
 if not GEMINI_API_KEY:
@@ -38,8 +35,6 @@ WHATSAPP_APIKEY = _env("WHATSAPP_APIKEY")
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 
-
-# =================== سبوت أونصة ===================
 def get_spot_ounce():
     try:
         tv_url = "https://scanner.tradingview.com/symbol?symbol=OANDA%3AXAUUSD&fields=close"
@@ -58,8 +53,6 @@ def get_spot_ounce():
         pass
     return 0.0
 
-
-# =================== Gemini ===================
 def call_gemini_safe(prompt):
     last_err = ""
     for model_name in config.GEMINI_MODELS:
@@ -73,18 +66,11 @@ def call_gemini_safe(prompt):
             continue
     return f"⚠️ تعذر توليد التحليل حالياً. ({last_err or 'غير معروف'})"
 
-
-# =================== إرسال القنوات ===================
 def send_all_channels(title, html_message, is_urgent=False):
-    # Telegram
     if TELEGRAM_TOKEN and ":" in TELEGRAM_TOKEN and CHAT_ID:
         try:
             tg_url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-            r = requests.post(
-                tg_url,
-                json={"chat_id": CHAT_ID, "text": html_message[:4000], "parse_mode": "HTML"},
-                timeout=15,
-            )
+            r = requests.post(tg_url, json={"chat_id": CHAT_ID, "text": html_message[:4000], "parse_mode": "HTML"}, timeout=15)
             if r.status_code != 200:
                 plain = re.sub(r"<[^>]+>", "", html_message)[:4000]
                 r2 = requests.post(tg_url, json={"chat_id": CHAT_ID, "text": plain}, timeout=15)
@@ -94,49 +80,31 @@ def send_all_channels(title, html_message, is_urgent=False):
         except Exception as e:
             print("Telegram warning:", e)
 
-    # WhatsApp
     if WHATSAPP_PHONE and WHATSAPP_APIKEY:
         try:
             encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", html_message)[:900])
-            wa_url = (
-                f"https://api.callmebot.com/whatsapp.php"
-                f"?phone={WHATSAPP_PHONE}&apikey={WHATSAPP_APIKEY}&text={encoded_msg}"
-            )
+            wa_url = f"https://api.callmebot.com/whatsapp.php?phone={WHATSAPP_PHONE}&apikey={WHATSAPP_APIKEY}&text={encoded_msg}"
             wa_res = requests.get(wa_url, timeout=15)
             print("WhatsApp sent OK" if wa_res.status_code == 200 else f"WhatsApp warning: {wa_res.status_code}")
         except Exception as e:
             print("WhatsApp warning:", e)
 
-    # ntfy
     if NTFY_TOPIC:
         try:
             plain_text = re.sub(r"<[^>]+>", "", html_message)
             ntfy_url = f"https://ntfy.sh/{NTFY_TOPIC}"
-            requests.post(
-                ntfy_url,
-                data=plain_text.encode("utf-8"),
-                headers={
-                    "Title": title.encode("utf-8"),
-                    "Priority": "urgent" if is_urgent else "high",
-                    "Tags": "rotating_light" if is_urgent else "coin",
-                },
-                timeout=15,
-            )
+            requests.post(ntfy_url, data=plain_text.encode("utf-8"), headers={"Title": title.encode("utf-8"), "Priority": "urgent" if is_urgent else "high", "Tags": "rotating_light" if is_urgent else "coin"}, timeout=15)
             print("ntfy sent OK")
         except Exception as e:
             print("ntfy warning:", e)
 
-
-# =================== المُراقب الرئيسي ===================
 def run_quarter_hourly_monitor():
     gc = gspread.service_account_from_dict(json.loads(GOOGLE_CREDENTIALS))
     sh = gc.open_by_key(config.SPREADSHEET_ID)
     sheet_dashboard = sh.worksheet(config.SHEET_DASHBOARD_NAME)
 
-    # 1. جلب السعر (TradingView أولاً)
     spot = get_spot_ounce()
     
-    # 2. جلب البيانات التاريخية (yfinance) بأمان
     hist_15m, hist_1h, hist_1d = pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
     try:
         ticker = yf.Ticker("GC=F")
@@ -146,7 +114,6 @@ def run_quarter_hourly_monitor():
     except Exception as e:
         print(f"YF History warning: {e}")
 
-    # 3. تحديد السعر الحالي
     if spot > 0:
         ounce = spot
     elif not hist_15m.empty:
@@ -155,14 +122,12 @@ def run_quarter_hourly_monitor():
         print("⚠️ تعذر جلب السعر، سيتم تخطي الدورة.")
         return
 
-    # 4. حساب التغير اليومي
     ch_day, chp_day = 0.0, 0.0
     if len(hist_1d) > 1:
         prev_day_close = round(float(hist_1d["Close"].iloc[-2]), 2)
         ch_day = round(ounce - prev_day_close, 2)
         chp_day = round((ch_day / prev_day_close) * 100, 2) if prev_day_close else 0.0
 
-    # 5. حساب الأسعار
     prices = config.compute_prices(ounce)
     buy_24k = prices["buy_24k"]
     sell_24k = prices["sell_24k"]
@@ -173,14 +138,12 @@ def run_quarter_hourly_monitor():
         except Exception as e:
             print("update C5 warning:", e)
 
-    # 6. قراءة المحفظة
     try:
         curr_grams = float(str(sheet_dashboard.acell("A15", value_render_option="UNFORMATTED_VALUE").value or "0").replace(",", ""))
         curr_avg = float(str(sheet_dashboard.acell("D15", value_render_option="UNFORMATTED_VALUE").value or "0").replace(",", ""))
     except Exception:
         curr_grams, curr_avg = 0.0, 0.0
 
-    # 7. تنبيهات مسجَّلة
     try:
         sheet_alerts = sh.worksheet(config.SHEET_ALERTS_NAME)
         alert_rows = sheet_alerts.get_all_values()
@@ -212,7 +175,6 @@ def run_quarter_hourly_monitor():
     except Exception as e:
         print("Alerts sheet check:", e)
 
-    # 8. تحركات عنيفة
     alert_header = ""
     now_kw_dt = datetime.now(config.KUWAIT_TZ)
     now_kw = now_kw_dt.strftime("%A, %Y-%m-%d %H:%M")
@@ -273,7 +235,6 @@ def run_quarter_hourly_monitor():
         )
         send_all_channels(f"إنذار ذهب عاجل: {buy_24k} د.ك", f"{alert_header}\n\n{call_gemini_safe(alert_prompt)}", is_urgent=True)
 
-    # 9. أخبار ماكرو 14:00
     if hh == 14 and mm < 15:
         for url in config.RSS_NEWS_URLS:
             try:
@@ -300,7 +261,6 @@ def run_quarter_hourly_monitor():
             except Exception:
                 continue
 
-    # 10. التقرير الدوري (10, 14, 18, 22) أو Trigger يدوي
     is_manual = os.environ.get("GITHUB_EVENT_NAME", "").strip() == "workflow_dispatch"
     if (hh in (10, 14, 18, 22) and mm < 15) or is_manual:
         news_titles = []
@@ -314,13 +274,10 @@ def run_quarter_hourly_monitor():
             except Exception:
                 continue
         news_text = "\n".join(news_titles[:7]) or "لا توجد أخبار حالياً."
-        prompt = config.build_report_prompt(
-            now_kw, ounce, ch_day, chp_day, buy_24k, portfolio_text, targets_text, news_text
-        )
+        prompt = config.build_report_prompt(now_kw, ounce, ch_day, chp_day, buy_24k, portfolio_text, targets_text, news_text)
         send_all_channels(f"تقرير دار السبائك: {buy_24k} د.ك", call_gemini_safe(prompt), is_urgent=False)
 
     print(f"Checked at {now_kw} | Ounce: {ounce}$")
-
 
 if __name__ == "__main__":
     run_quarter_hourly_monitor()
