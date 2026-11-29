@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import urllib.parse
 import requests
 import feedparser
 from datetime import datetime
@@ -29,7 +30,10 @@ CHAT_ID = _env("CHAT_ID")
 GOOGLE_CREDENTIALS = os.environ.get("GOOGLE_CREDENTIALS", "")
 if not GOOGLE_CREDENTIALS:
     raise RuntimeError("GOOGLE_CREDENTIALS غير موجود.")
+
 NTFY_TOPIC = _env("NTFY_TOPIC", "semsem_gold_kw_99")
+WHATSAPP_PHONE = _env("WHATSAPP_PHONE")
+WHATSAPP_APIKEY = _env("WHATSAPP_APIKEY")
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 
@@ -79,7 +83,7 @@ def call_gemini_safe(prompt):
 
 # =================== إرسال القنوات ===================
 def send_all_channels(title, html_message, is_urgent=False):
-    # Telegram
+    # ---------- Telegram ----------
     if TELEGRAM_TOKEN and ":" in TELEGRAM_TOKEN and CHAT_ID:
         try:
             tg_url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -103,7 +107,23 @@ def send_all_channels(title, html_message, is_urgent=False):
         except Exception as e:
             print("Telegram warning:", e)
 
-    # ntfy
+    # ---------- WhatsApp (CallMeBot) ----------
+    if WHATSAPP_PHONE and WHATSAPP_APIKEY:
+        try:
+            encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", html_message)[:900])
+            wa_url = (
+                f"https://api.callmebot.com/whatsapp.php"
+                f"?phone={WHATSAPP_PHONE}&apikey={WHATSAPP_APIKEY}&text={encoded_msg}"
+            )
+            wa_res = requests.get(wa_url, timeout=15)
+            if wa_res.status_code == 200:
+                print("WhatsApp sent OK")
+            else:
+                print(f"WhatsApp warning: HTTP {wa_res.status_code}")
+        except Exception as e:
+            print("WhatsApp warning:", e)
+
+    # ---------- ntfy ----------
     if NTFY_TOPIC:
         try:
             plain_text = re.sub(r"<[^>]+>", "", html_message)
@@ -118,6 +138,7 @@ def send_all_channels(title, html_message, is_urgent=False):
                 },
                 timeout=15,
             )
+            print("ntfy sent OK")
         except Exception as e:
             print("ntfy warning:", e)
 
@@ -129,7 +150,6 @@ def run_quarter_hourly_monitor():
     sheet_dashboard = sh.worksheet(config.SHEET_DASHBOARD_NAME)
 
     ticker = yf.Ticker("GC=F")
-    # توسيع period لضمان وجود بيانات حتى في نهايات الأسبوع
     hist_15m = ticker.history(period="2d", interval="15m").tail(60)
     hist_1h = ticker.history(period="7d", interval="1h").tail(48)
     hist_1d = ticker.history(period="5d")
@@ -157,23 +177,13 @@ def run_quarter_hourly_monitor():
         except Exception as e:
             print("update C5 warning:", e)
 
-    # قراءة القيم المحسوبة (UNFORMATTED) لضمان أرقام لا صيغ
+    # قراءة القيم المحسوبة (UNFORMATTED)
     try:
         curr_grams = float(
-            str(
-                sheet_dashboard.acell(
-                    "A15", value_render_option="UNFORMATTED_VALUE"
-                ).value
-                or "0"
-            ).replace(",", "")
+            str(sheet_dashboard.acell("A15", value_render_option="UNFORMATTED_VALUE").value or "0").replace(",", "")
         )
         curr_avg = float(
-            str(
-                sheet_dashboard.acell(
-                    "D15", value_render_option="UNFORMATTED_VALUE"
-                ).value
-                or "0"
-            ).replace(",", "")
+            str(sheet_dashboard.acell("D15", value_render_option="UNFORMATTED_VALUE").value or "0").replace(",", "")
         )
     except Exception:
         curr_grams, curr_avg = 0.0, 0.0
@@ -210,10 +220,7 @@ def run_quarter_hourly_monitor():
                         and curr_avg > 0
                     ):
                         new_avg = round(
-                            (
-                                (curr_grams * curr_avg)
-                                + (plan_grams * buy_24k)
-                            )
+                            ((curr_grams * curr_avg) + (plan_grams * buy_24k))
                             / (curr_grams + plan_grams),
                             3,
                         )
