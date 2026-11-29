@@ -232,19 +232,29 @@ def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
 
     st.divider()
     st.subheader("🕌 حاسبة زكاة الذهب التلقائية")
+
+    # ✅ تحقق من صلاحية سعر البيع قبل الحساب
+    sell_price = _safe_float(sell_24k, 0.0)
+
     if curr_grams >= config.ZAKAT_NISAB_GRAMS:
-        zakat_grams = round(curr_grams * config.ZAKAT_RATE, 3)
-        zakat_kwd = round(zakat_grams * _safe_float(sell_24k, 0.0), 3)
-        st.warning(
-            f"رصيدك ({curr_grams} جم) بلغ النصاب الشرعي (85 جم عيار 24)."
-        )
-        zakat_html = (
-            '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;direction:rtl;margin-top:8px;">'
-            + _card("🕌 مقدار الزكاة (بالجرام)", f"{zakat_grams} جم")
-            + _card("💵 قيمة الزكاة النقدية", f"{zakat_kwd:,.3f} د.ك")
-            + "</div>"
-        )
-        st.markdown(zakat_html, unsafe_allow_html=True)
+        if sell_price <= 0:
+            st.warning(
+                "⚠️ تعذر جلب سعر البيع الآن، لا يمكن حساب قيمة الزكاة النقدية. "
+                "جرّب تحديث الصفحة بعد قليل."
+            )
+        else:
+            zakat_grams = round(curr_grams * config.ZAKAT_RATE, 3)
+            zakat_kwd = round(zakat_grams * sell_price, 3)
+            st.warning(
+                f"رصيدك ({curr_grams} جم) بلغ النصاب الشرعي (85 جم عيار 24)."
+            )
+            zakat_html = (
+                '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;direction:rtl;margin-top:8px;">'
+                + _card("🕌 مقدار الزكاة (بالجرام)", f"{zakat_grams} جم")
+                + _card("💵 قيمة الزكاة النقدية", f"{zakat_kwd:,.3f} د.ك")
+                + "</div>"
+            )
+            st.markdown(zakat_html, unsafe_allow_html=True)
     else:
         st.success(
             f"رصيدك ({curr_grams} جم) لم يبلغ النصاب الشرعي (85 جم) بعد."
@@ -259,7 +269,6 @@ def render_add_trade(sheet_log):
         "الوزن (بالجرام)", min_value=0.1, step=1.0, format="%.2f"
     )
 
-    # ✅ إصلاح: اختيار صريح لنوع الإدخال بدل التخمين بـ >150
     price_mode = st.radio(
         "طريقة الإدخال",
         ["سعر الجرام (د.ك)", "إجمالي الفاتورة (د.ك)"],
