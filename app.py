@@ -9,11 +9,12 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
+# ✅ تحديث الـ CSS ليتناسب مع الوضع الداكن الجديد
 css_style = (
     "<style>"
     ".main { direction: rtl; text-align: right; }"
-    ".sabaek-top { display: flex; justify-content: space-between; align-items: center; padding: 8px 4px 12px 4px; border-bottom: 1px solid #E0E0E0; margin-bottom: 10px; }"
-    ".sabaek-logo { color: #B8860B; font-size: 1.65rem; font-weight: 900; }"
+    ".sabaek-top { display: flex; justify-content: space-between; align-items: center; padding: 8px 4px 12px 4px; border-bottom: 1px solid #333333; margin-bottom: 10px; }"
+    ".sabaek-logo { color: #E6C25A; font-size: 1.65rem; font-weight: 900; }"
     ".gold-ticker-box { background-color: #1C1C1E; border: 1px solid #2E2E32; border-radius: 14px; padding: 14px 16px; margin-bottom: 10px; direction: ltr; text-align: left; }"
     ".gold-ticker-title { color: #E6C25A; font-weight: 800; font-size: 1rem; display: flex; justify-content: space-between; }"
     ".gold-ticker-price { font-size: 1.45rem; font-weight: 800; margin-top: 6px; }"
@@ -93,7 +94,7 @@ def live_sabaek_karats():
 
         ticker_html = (
             f'<div class="sabaek-top"><span class="sabaek-logo">🪙 دار السبائك AI</span>'
-            f'<span style="color:#555555; font-size:0.8rem;">{src_lbl} • 15ث ⏱️</span></div>'
+            f'<span style="color:#B0B0B0; font-size:0.8rem;">{src_lbl} • 15ث ⏱️</span></div>'
             '<div class="gold-ticker-box">'
             f'<div class="gold-ticker-title"><span>🪙 GOLD SPOT (XAU/USD)</span>'
             f'<span style="color:#E6C25A;">د.ك</span></div>'
@@ -127,14 +128,8 @@ ounce = st.session_state.get("live_ounce", 0.0)
 buy_24k = st.session_state.get("live_buy_24k", 0.0)
 sell_24k = st.session_state.get("live_sell_24k", 0.0)
 
-
-def _extract_num(val_str):
-    if val_str is None:
-        return 0.0
-    clean_str = str(val_str).replace(",", "").replace("$", "").replace("د.ك", "").replace("ك", "").strip()
-    nums = re.findall(r"[-+]?\d*\.?\d+", clean_str)
-    return float(nums[0]) if nums else 0.0
-
+# ✅ توحيد دوال التحويل: نستخدم _safe_float من views.py بدل تكرار الكود
+_safe_float = views._safe_float
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
@@ -151,9 +146,9 @@ def _get_portfolio_summary():
 
 
 gold_balance_str, total_cost_str, avg_cost_str = _get_portfolio_summary()
-curr_grams = _extract_num(gold_balance_str)
-curr_total_cost = _extract_num(total_cost_str)
-curr_avg = _extract_num(avg_cost_str)
+curr_grams = _safe_float(gold_balance_str)
+curr_total_cost = _safe_float(total_cost_str)
+curr_avg = _safe_float(avg_cost_str)
 
 if curr_avg <= 0 and curr_grams > 0 and curr_total_cost > 0:
     curr_avg = round(curr_total_cost / curr_grams, 3)
@@ -163,6 +158,10 @@ if curr_grams > 0 and sell_24k > 0 and curr_avg > 0:
     net_pnl_kwd = round((sell_24k - curr_avg) * curr_grams, 3)
 else:
     net_pnl_kwd = 0.0
+
+# ✅ تمرير دالة مسح الكاش المحددة لـ views بدل مسح كل الكاش
+def _refresh_portfolio_cache():
+    _get_portfolio_summary.clear()
 
 page = st.radio(
     "القائمة",
@@ -178,6 +177,7 @@ elif page == "🎯 مناطق الشراء":
 elif page == "🧮 الحاسبة والزكاة":
     views.render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg)
 elif page == "➕ صفقة":
-    views.render_add_trade(sheet_log)
+    # ✅ نمرر الدالة هنا
+    views.render_add_trade(sheet_log, refresh_callback=_refresh_portfolio_cache)
 elif page == "📜 السجل":
-    views.render_trade_log(sheet_log)
+    views.render_trade_log(sheet_log, refresh_callback=_refresh_portfolio_cache)
