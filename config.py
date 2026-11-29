@@ -88,11 +88,9 @@ def compute_prices(ounce):
 # ================= نماذج Gemini المتاحة (محدثة 2026) =================
 GEMINI_MODELS = [
     "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
     "gemini-3.6-flash",
-    "gemini-3.8-flash",
+    "gemini-2.0-flash",
 ]
-
 
 def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text):
     return (
