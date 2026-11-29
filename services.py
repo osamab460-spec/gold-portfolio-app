@@ -11,12 +11,16 @@ import yfinance as yf
 import pandas as pd
 import config
 
-# محاولة استيراد مكتبة TradingView (إذا تم تثبيتها في requirements)
+# ==========================================
+# محاولة استيراد مكتبة TradingView بأمان
+# ==========================================
 try:
     from tvDatafeed import TvDatafeed, Interval
     TV_AVAILABLE = True
-except ImportError:
+except Exception as e:
+    print(f"tvdatafeed not available: {e}")
     TV_AVAILABLE = False
+    TvDatafeed, Interval = None, None
 
 ai_client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"].strip())
 
@@ -59,16 +63,40 @@ def get_live_gold():
     }
 
 
-# ================== الشموع (نظام حماية 3 مستويات) ==================
+# ================== الشموع (نظام حماية مزدوج) ==================
 @st.cache_data(ttl=30)
 def get_candlestick_data(timeframe="1m", unit="KWD"):
     spot_data = get_live_gold()
     spot_ounce = spot_data["ounce"]
-    
     df = pd.DataFrame()
-    
-    # --- المصدر 1: TradingView (الأساسي والموثوق) ---
-    if TV_AVAILABLE:
+
+    # --- المحاولة الأولى: yfinance (الأساسي) ---
+    try:
+        ticker = yf.Ticker("GC=F")
+        if timeframe == "1m":
+            hist = ticker.history(period="1d", interval="1m").tail(60)
+        elif timeframe == "10m":
+            raw_5m = ticker.history(period="2d", interval="5m")
+            if not raw_5m.empty:
+                hist = raw_5m.resample("10min").agg(
+                    {"Open": "first", "High": "max", "Low": "min", "Close": "last"}
+                ).dropna().tail(48)
+            else:
+                hist = raw_5m
+        elif timeframe == "15m":
+            hist = ticker.history(period="2d", interval="15m").tail(60)
+        elif timeframe == "1h":
+            hist = ticker.history(period="7d", interval="1h")
+        else:
+            hist = ticker.history(period="2mo", interval="1d")
+
+        if hist is not None and not hist.empty:
+            df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
+    except Exception as e:
+        print(f"YF Error: {e}")
+
+    # --- المحاولة الثانية: tvdatafeed (الاحتياطي) ---
+    if df.empty and TV_AVAILABLE:
         try:
             tv = TvDatafeed()
             tf_map = {
@@ -79,46 +107,14 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
                 "1d": Interval.in_daily
             }
             interval = tf_map.get(timeframe, Interval.in_1_minute)
-            
-            # جلب 60 شمعة
             data = tv.get_hist(symbol='XAUUSD', exchange='OANDA', interval=interval, n_bars=60)
             
             if data is not None and not data.empty:
-                # tvdatafeed يرجع أعمدة صغيرة: open, high, low, close
                 df = data[['open', 'high', 'low', 'close']].copy()
                 df.columns = ['Open', 'High', 'Low', 'Close']
                 df.index = data.index
         except Exception as e:
             print(f"TVDatafeed Error: {e}")
-
-    # --- المصدر 2: yfinance (احتياطي) ---
-    if df.empty:
-        try:
-            ticker = yf.Ticker("GC=F")
-            if timeframe == "1m":
-                hist = ticker.history(period="1d", interval="1m").tail(60)
-            elif timeframe == "10m":
-                raw_5m = ticker.history(period="2d", interval="5m")
-                if not raw_5m.empty:
-                    hist = (
-                        raw_5m.resample("10min")
-                        .agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"})
-                        .dropna()
-                        .tail(48)
-                    )
-                else:
-                    hist = raw_5m
-            elif timeframe == "15m":
-                hist = ticker.history(period="2d", interval="15m").tail(60)
-            elif timeframe == "1h":
-                hist = ticker.history(period="7d", interval="1h")
-            else:
-                hist = ticker.history(period="2mo", interval="1d")
-
-            if hist is not None and not hist.empty:
-                df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
-        except Exception as e:
-            print(f"YF Backup Error: {e}")
 
     # إذا فشل كل شيء، نرجع فارغاً
     if df is None or df.empty:
@@ -143,7 +139,6 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
 # ================== التحليل الفني ==================
 @st.cache_data(ttl=300)
 def get_chart_and_technicals():
-    # نستخدم yfinance هنا لأننا نحتاج تاريخ شهر كامل
     try:
         hist = yf.Ticker("GC=F").history(period="1mo")
         if hist is None or hist.empty:
