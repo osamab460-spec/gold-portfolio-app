@@ -2,12 +2,7 @@ import os
 import pytz
 import streamlit as st
 
-
 def _get_secret(key, required=True):
-    """
-    يقرأ القيمة من st.secrets أولاً ثم من متغيرات البيئة، مع تنظيف آمن.
-    يرفع استثناءً إذا كانت القيمة مطلوبة وغير موجودة.
-    """
     try:
         val = st.secrets.get(key, None)
         if val is not None and str(val).strip():
@@ -16,11 +11,8 @@ def _get_secret(key, required=True):
         pass
     val = os.environ.get(key, "")
     if not val and required:
-        raise RuntimeError(
-            f"❌ المفتاح '{key}' غير موجود في secrets أو متغيرات البيئة."
-        )
+        raise RuntimeError(f"❌ المفتاح '{key}' غير موجود في secrets أو متغيرات البيئة.")
     return str(val).strip()
-
 
 # ================= إعدادات Google Sheets =================
 SPREADSHEET_ID = "11s82rxEoX0TwGgzyp8LTYC2XeWJK9Jp3hk_KS14szuo"
@@ -28,7 +20,7 @@ SHEET_DASHBOARD_NAME = "لوحة التحليل العام"
 SHEET_LOG_NAME = "سجل العمليات"
 SHEET_ALERTS_NAME = "التنبيهات"
 
-# ================= إعدادات التنبيهات (بدون قيم افتراضية مكشوفة) =================
+# ================= إعدادات التنبيهات =================
 CHAT_ID = _get_secret("CHAT_ID", required=False)
 WHATSAPP_PHONE = _get_secret("WHATSAPP_PHONE", required=False)
 WHATSAPP_APIKEY = _get_secret("WHATSAPP_APIKEY", required=False)
@@ -36,7 +28,7 @@ NTFY_TOPIC = _get_secret("NTFY_TOPIC", required=False)
 
 KUWAIT_TZ = pytz.timezone("Asia/Kuwait")
 
-# ================= روابط RSS حقيقية ومتعددة (احتياطية) =================
+# ================= روابط RSS =================
 RSS_NEWS_URLS = [
     "https://feeds.a.dj.com/rss/RSSMarketsMain.xml",
     "https://www.investing.com/rss/news_285.rss",
@@ -50,23 +42,17 @@ RSS_HEADERS = {
     )
 }
 
-# ================= معادلات التسعير (دار السبائك - الكويت) =================
+# ================= معادلات التسعير =================
 OUNCE_TO_GRAM = 31.1035
-KUWAIT_FACTOR = 0.3145          # ✅ القيمة الموحدة
+KUWAIT_FACTOR = 0.3145
 SELL_SPREAD_KWD = 0.295
 ZAKAT_NISAB_GRAMS = 85.0
 ZAKAT_RATE = 0.025
 
-
 def compute_prices(ounce):
-    """
-    حساب أسعار البيع والشراء لجميع العيارات من سعر الأونصة.
-    تُستخدم في services.py و cron_worker.py لضمان الاتساق.
-    """
     if not ounce or ounce <= 0:
         return {
-            "buy_24k": 0.0, "sell_24k": 0.0,
-            "k22": 0.0, "k21": 0.0, "k18": 0.0,
+            "buy_24k": 0.0, "sell_24k": 0.0, "k22": 0.0, "k21": 0.0, "k18": 0.0,
             "k22_sell": 0.0, "k21_sell": 0.0, "k18_sell": 0.0,
         }
     gram_usd = ounce / OUNCE_TO_GRAM
@@ -74,8 +60,7 @@ def compute_prices(ounce):
     sell_24k = round(buy_24k - SELL_SPREAD_KWD, 3)
 
     return {
-        "buy_24k": buy_24k,
-        "sell_24k": sell_24k,
+        "buy_24k": buy_24k, "sell_24k": sell_24k,
         "k22": round(buy_24k * (22 / 24), 3),
         "k21": round(buy_24k * (21 / 24), 3),
         "k18": round(buy_24k * (18 / 24), 3),
@@ -84,14 +69,12 @@ def compute_prices(ounce):
         "k18_sell": round(sell_24k * (18 / 24), 3),
     }
 
-
-# ================= نماذج Gemini المتاحة (محدثة 2026) =================
+# ================= نماذج Gemini =================
 GEMINI_MODELS = [
     "gemini-3.5-flash",
     "gemini-3.6-flash",
     "gemini-2.0-flash",
 ]
-
 
 def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text):
     return (
@@ -110,11 +93,22 @@ def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news
         "3. <b>إدارة المخاطر:</b> (نصيحة بناءً على الأخبار وتحركات السوق)."
     )
 
-
 def build_report_prompt(now_kw, ounce, ch, chp, buy_24k, portfolio_text, targets_text, news_text):
+    is_sunday = "Sunday" in now_kw
+    weekly_rule = ""
+    if is_sunday:
+        weekly_rule = (
+            "⚠️ تنبيه هام: اليوم هو الأحد. يُرجى كتابة <b>التقرير الأسبوعي الشامل لما قبل افتتاح البورصة</b>.\n"
+            "اجعل التقرير أطول وأكثر تفصيلاً، وقم بتحليل أداء المحفظة طوال الأسبوع الماضي، واستعرض المؤشرات الفنية الكبرى، "
+            "وقدم خطة استثمارية دقيقة للأسبوع القادم.\n\n"
+        )
+    else:
+        weekly_rule = "اكتب تقريراً يومياً موجزاً ومهنياً.\n\n"
+
     return (
         "أنت مستشاري المالي وكبير محللي أسواق الذهب في الكويت (تطبيق دار السبائك).\n"
         f"🗓️ اليوم والوقت الحالي بتوقيت الكويت: {now_kw}\n\n"
+        f"{weekly_rule}"
         "قواعد صارمة لتنسيق الرسالة (HTML فقط):\n"
         "1. استخدم وسوم <b> للخط العريض، و <blockquote> للاقتباسات (لإبراز التنبيهات والقرارات المهمة).\n"
         "2. يُمنع تماماً استخدام النجوم ** أو علامات # أو أي رموز Markdown.\n"
