@@ -47,7 +47,6 @@ def render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_a
                 )
             fig = go.Figure(data=[trace])
             
-            # إضافة خط متوسط التكلفة
             if show_avg and unit_code == "KWD" and curr_avg > 0:
                 fig.add_hline(
                     y=curr_avg, line_dash="dash", line_color="#FFD700", line_width=1.8,
@@ -55,7 +54,6 @@ def render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_a
                     annotation_position="top right", annotation_font_color="#FFD700",
                 )
             
-            # تحسين مظهر الشارت ليتكيف مع البيانات
             fig.update_layout(
                 template="plotly_dark", paper_bgcolor="#1C1C1E", plot_bgcolor="#141416",
                 height=360, margin=dict(l=8, r=8, t=25, b=8),
