@@ -25,7 +25,7 @@ def init_sheets():
     return sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
 
 
-# ================== السعر الحي ==================
+# ================== السعر الحي (مطابق لدار السبائك) ==================
 @st.cache_data(ttl=30)
 def get_live_gold():
     ounce = 0.0
@@ -57,7 +57,7 @@ def get_live_gold():
 def get_candlestick_data(timeframe="1m", unit="KWD"):
     df = pd.DataFrame()
     
-    # 1. المحاولة الأولى: yfinance
+    # 1. المحاولة الأولى: yfinance (إذا كان متاحاً)
     try:
         ticker = yf.Ticker("GC=F")
         if timeframe == "1m":
@@ -87,7 +87,6 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
             if current_price <= 0:
                 current_price = 2650.0
             
-            # توليد التواريخ باستخدام بايثون الأساسي (لتجنب أخطاء pandas)
             now = datetime.now()
             dates = []
             if timeframe == "1m":
@@ -101,16 +100,16 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
             else:
                 dates = [now - timedelta(days=i) for i in range(60, 0, -1)]
             
-            # توليد الأسعار
             prices = []
             curr = current_price - 2.0 
             for _ in range(60):
                 curr += random.uniform(-1.0, 1.0) 
                 prices.append(curr)
             
-            opens = [p - random.uniform(0.1, 0.8) for p in prices]
-            highs = [p + random.uniform(0.1, 0.8) for p in prices]
-            lows = [p - random.uniform(0.1, 0.8) for p in prices]
+            # ✅ إصلاح: جعل سعر الافتتاح عشوائياً (أعلى أو أقل من الإغلاق) لظهور الشموع الحمراء والخضراء
+            opens = [p + random.uniform(-0.8, 0.8) for p in prices]
+            highs = [max(o, p) + random.uniform(0.1, 0.5) for o, p in zip(opens, prices)]
+            lows = [min(o, p) - random.uniform(0.1, 0.5) for o, p in zip(opens, prices)]
             
             df = pd.DataFrame({
                 "Open": opens,
@@ -123,7 +122,6 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
 
     # 3. تحويل العملة
     if df.empty:
-        # كخيار أخير جداً، نرجع بيانات وهمية ثابتة
         return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
         
     if unit == "KWD":
