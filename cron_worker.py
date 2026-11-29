@@ -146,8 +146,11 @@ def run_quarter_hourly_monitor():
     ch_day = round(ounce - prev_day_close, 2)
     chp_day = round((ch_day / prev_day_close) * 100, 2) if prev_day_close else 0.0
 
-    buy_24k = round((ounce / config.OUNCE_TO_GRAM) * config.KUWAIT_FACTOR, 3)
-    sell_24k = round(buy_24k - config.SELL_SPREAD_KWD, 3)
+    # ✅ استخدام الدالة المشتركة
+    prices = config.compute_prices(ounce)
+    buy_24k = prices["buy_24k"]
+    sell_24k = prices["sell_24k"]
+
     if ounce > 0:
         try:
             sheet_dashboard.update_acell("C5", ounce)
@@ -284,107 +287,3 @@ def run_quarter_hourly_monitor():
                 alert_header = (
                     f"🚀 <b>قفزة صعودية ساعية: الذهب ارتفع +{diff_1h}$ خلال ساعة!</b>"
                 )
-            elif diff_1h <= -12.0:
-                alert_header = (
-                    f"🔻 <b>هبوط ساعي سريع: الذهب تراجع {diff_1h}$ خلال ساعة!</b>"
-                )
-        try:
-            sheet_dashboard.update_acell("K5", ounce)
-            sheet_dashboard.update_acell("L5", current_trend)
-        except Exception as e:
-            print("update K5/L5 warning:", e)
-
-    portfolio_text = "\n".join(
-        [" | ".join(r) for r in sheet_dashboard.get("A5:I18") if r]
-    )
-    targets_text = "\n".join(
-        [" | ".join(r) for r in sheet_dashboard.get("A20:B24") if r]
-    )
-
-    if alert_header:
-        alert_prompt = (
-            "أنت مستشاري المالي لأسواق الذهب في الكويت (دار السبائك).\n"
-            f"حدث الآن تحرك سعري هام: {alert_header}\n"
-            f"- السعر الحالي للأونصة: {ounce}$ (ربع ساعة: {diff_15m:+}$ | ساعة: {diff_1h:+}$)\n"
-            f"- شراء 24: {buy_24k} د.ك | بيع 24: {sell_24k} د.ك\n"
-            f"- محفظتي: {portfolio_text}\n"
-            "اكتب تنبيهاً عاجلاً ومختصراً (4 أسطر) بتنسيق HTML (وسم <b> فقط)."
-        )
-        send_all_channels(
-            f"إنذار ذهب عاجل: {buy_24k} د.ك",
-            f"{alert_header}\n\n{call_gemini_safe(alert_prompt)}",
-            is_urgent=True,
-        )
-
-    # 3) أخبار ماكرو 14:00
-    if hh == 14 and mm < 15:
-        for url in config.RSS_NEWS_URLS:
-            try:
-                res = requests.get(url, timeout=5, headers=config.RSS_HEADERS)
-                feed = feedparser.parse(res.content)
-                headlines = " | ".join([e.title for e in feed.entries[:8]])
-                if not headlines:
-                    continue
-                keys = (
-                    "CPI",
-                    "FOMC",
-                    "Fed",
-                    "NFP",
-                    "Non-Farm",
-                    "Powell",
-                    "Interest Rate",
-                    "Inflation",
-                )
-                if any(k.lower() in headlines.lower() for k in keys):
-                    macro_prompt = (
-                        "أنت محلل أسواق الذهب. افحص عناوين الأخبار التالية "
-                        f"اليوم ({now_kw}):\n{headlines}\n"
-                        "إذا كان هناك بيان اقتصادي أمريكي هام اليوم (CPI/FOMC/NFP)، "
-                        "اكتب تنبيهاً (3 أسطر) بتنسيق HTML (وسم <b> فقط) يوضح الموعد "
-                        "بتوقيت الكويت وتأثيره على الذهب."
-                    )
-                    send_all_channels(
-                        "⚠️ بيان اقتصادي أمريكي مؤثر اليوم",
-                        "📅⚠️ <b>تنبيه أخبار اقتصادية هامة اليوم:</b>\n\n"
-                        + call_gemini_safe(macro_prompt),
-                        is_urgent=True,
-                    )
-                    break
-            except Exception:
-                continue
-
-    # 4) التقرير الدوري (10, 14, 18, 22) أو Trigger يدوي
-    is_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
-    if (hh in (10, 14, 18, 22) and mm < 15) or is_manual:
-        news_titles = []
-        for url in config.RSS_NEWS_URLS:
-            try:
-                res = requests.get(url, timeout=5, headers=config.RSS_HEADERS)
-                feed = feedparser.parse(res.content)
-                news_titles.extend([e.title for e in feed.entries[:4]])
-                if len(news_titles) >= 7:
-                    break
-            except Exception:
-                continue
-        news_text = "\n".join(news_titles[:7]) or "لا توجد أخبار حالياً."
-        prompt = config.build_report_prompt(
-            now_kw,
-            ounce,
-            ch_day,
-            chp_day,
-            buy_24k,
-            portfolio_text,
-            targets_text,
-            news_text,
-        )
-        send_all_channels(
-            f"تقرير دار السبائك: {buy_24k} د.ك",
-            call_gemini_safe(prompt),
-            is_urgent=False,
-        )
-
-    print(f"Checked at {now_kw} | Ounce: {ounce}$")
-
-
-if __name__ == "__main__":
-    run_quarter_hourly_monitor()
