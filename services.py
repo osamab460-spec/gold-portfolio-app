@@ -13,6 +13,7 @@ import config
 
 ai_client = genai.Client(api_key=st.secrets["GEMINI_API_KEY"].strip())
 
+
 # ================== Google Sheets ==================
 @st.cache_resource
 def init_sheets():
@@ -21,14 +22,13 @@ def init_sheets():
     sh = gc.open_by_key(config.SPREADSHEET_ID)
     return sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
 
+
 # ================== السعر الحي (مطابق لدار السبائك) ==================
 @st.cache_data(ttl=30)
 def get_live_gold():
     ounce = 0.0
     chp = 0.0
-    buy_24k = 0.0
-    sell_24k = 0.0
-    source_label = "AlSabaek Match"  # تم تغيير الاسم هنا
+    source_label = "AlSabaek Match"
 
     # جلب السعر العالمي للأونصة من TradingView
     try:
@@ -40,39 +40,17 @@ def get_live_gold():
     except Exception:
         pass
 
-    # استخدام سعر الصرف الثابت المستنتج من موقع دار السبائك
-    usd_kwd = 0.3145 
-    
-    if ounce > 0:
-        # حساب سعر الجرام بالدينار
-        gram_usd = ounce / config.OUNCE_TO_GRAM
-        buy_24k = round(gram_usd * usd_kwd, 3)
-        # هامش البيع (السبريد) الذي يستخدمه دار السبائك
-        sell_24k = round(buy_24k - 0.295, 3)
-
-    # حساب باقي العيارات
-    k22_buy = round(buy_24k * (22 / 24), 3)
-    k21_buy = round(buy_24k * (21 / 24), 3)
-    k18_buy = round(buy_24k * (18 / 24), 3)
-    
-    k22_sell = round(sell_24k * (22 / 24), 3)
-    k21_sell = round(sell_24k * (21 / 24), 3)
-    k18_sell = round(sell_24k * (18 / 24), 3)
+    # ✅ استخدام الدالة المشتركة بدل الحساب اليدوي
+    prices = config.compute_prices(ounce)
 
     return {
         "ounce": ounce,
         "ch": 0.0,
         "chp": chp,
-        "buy_24k": buy_24k,
-        "sell_24k": sell_24k,
-        "k22": k22_buy,
-        "k21": k21_buy,
-        "k18": k18_buy,
-        "k22_sell": k22_sell,
-        "k21_sell": k21_sell,
-        "k18_sell": k18_sell,
         "source": source_label,
+        **prices,
     }
+
 
 # ================== الشموع ==================
 @st.cache_data(ttl=30)
@@ -123,6 +101,7 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
 
     return df
 
+
 # ================== التحليل الفني ==================
 @st.cache_data(ttl=300)
 def get_chart_and_technicals():
@@ -151,6 +130,7 @@ def get_chart_and_technicals():
     )
     return hist, tech_summary
 
+
 # ================== الأخبار ==================
 @st.cache_data(ttl=600)
 def _get_cached_news():
@@ -168,18 +148,29 @@ def _get_cached_news():
             continue
     return "\n".join(titles[:6]) if titles else "لا توجد أخبار عاجلة حالياً."
 
+
 # ================== Gemini ==================
 @st.cache_data(ttl=3600)
 def _get_available_flash_models():
-    models = list(config.GEMINI_MODELS)
+    """يرجع قائمة نماذج flash المتاحة فعلياً من Google، مع fallback للقائمة الثابتة."""
+    available = []
     try:
         for m in ai_client.models.list():
             name = m.name.replace("models/", "")
-            if "flash" in name and name not in models:
-                models.append(name)
+            if "flash" in name.lower():
+                available.append(name)
     except Exception:
         pass
-    return models
+
+    ordered = []
+    for m in config.GEMINI_MODELS:
+        if m not in ordered:
+            ordered.append(m)
+    for m in available:
+        if m not in ordered:
+            ordered.append(m)
+    return ordered
+
 
 def _call_gemini_safe(prompt):
     last_error = ""
@@ -194,6 +185,7 @@ def _call_gemini_safe(prompt):
             continue
     return f"⚠️ تعذر الاتصال بالذكاء الاصطناعي. السبب: {last_error or 'غير معروف'}"
 
+
 def ask_ai_advisor(user_question, ounce, buy_24k, sell_24k, portfolio_rows):
     prompt = (
         "أنت حاسبة ذكية ومستشار مالي لمحفظة ذهب (دار السبائك - الكويت). أجب باختصار شديد وبالعربية:\n"
@@ -203,11 +195,13 @@ def ask_ai_advisor(user_question, ounce, buy_24k, sell_24k, portfolio_rows):
     )
     return _call_gemini_safe(prompt)
 
+
 def suggest_best_buy_zones(ounce, buy_24k, avg_cost, balance):
     _, tech_summary = get_chart_and_technicals()
     news_text = _get_cached_news()
     prompt = config.build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text)
     return _call_gemini_safe(prompt)
+
 
 # ================== التقارير ==================
 def _clean_telegram_token(raw):
@@ -215,6 +209,7 @@ def _clean_telegram_token(raw):
     if "bot" in raw and "/" in raw:
         return next(iter(raw.split("bot")[-1].split("/")))
     return raw
+
 
 def generate_and_send_report(sheet_dashboard, send_notifications=False):
     data = get_live_gold()
