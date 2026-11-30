@@ -1,3 +1,14 @@
+import os
+from pathlib import Path
+import appdirs as ad
+
+# ✅ إصلاح مشكلة yfinance على Streamlit Cloud
+CACHE_DIR = ".cache"
+ad.user_cache_dir = lambda *args: CACHE_DIR
+Path(CACHE_DIR).mkdir(exist_ok=True)
+os.environ["YF_CACHE_DIR"] = CACHE_DIR
+
+# الآن يمكنك استيراد باقي المكتبات
 import re
 import time
 import streamlit as st
@@ -12,8 +23,8 @@ st.set_page_config(
 css_style = (
     "<style>"
     ".main { direction: rtl; text-align: right; }"
-    ".sabaek-top { display: flex; justify-content: space-between; align-items: center; padding: 8px 4px 12px 4px; border-bottom: 1px solid #E0E0E0; margin-bottom: 10px; }"
-    ".sabaek-logo { color: #B8860B; font-size: 1.65rem; font-weight: 900; }"
+    ".sabaek-top { display: flex; justify-content: space-between; align-items: center; padding: 8px 4px 12px 4px; border-bottom: 1px solid #333333; margin-bottom: 10px; }"
+    ".sabaek-logo { color: #E6C25A; font-size: 1.65rem; font-weight: 900; }"
     ".gold-ticker-box { background-color: #1C1C1E; border: 1px solid #2E2E32; border-radius: 14px; padding: 14px 16px; margin-bottom: 10px; direction: ltr; text-align: left; }"
     ".gold-ticker-title { color: #E6C25A; font-weight: 800; font-size: 1rem; display: flex; justify-content: space-between; }"
     ".gold-ticker-price { font-size: 1.45rem; font-weight: 800; margin-top: 6px; }"
@@ -25,6 +36,8 @@ css_style = (
     ".price-up { color: #00E676; }"
     ".price-down { color: #FF3D00; }"
     ".price-same { color: #111111; background-color: #E0E0E0; padding: 1px 6px; border-radius: 6px; }"
+    ".buy-price { color: #00E676; font-size: 0.9rem; }"
+    ".sell-price { color: #FF3D00; font-size: 0.9rem; }"
     'div[role="radiogroup"] { direction: rtl; justify-content: center; background-color: #1C1C1E !important; padding: 8px; border-radius: 14px; border: 1px solid #333333; gap: 6px; }'
     'div[role="radiogroup"] label, div[role="radiogroup"] label * { color: #FFFFFF !important; font-weight: 700 !important; }'
     ".stButton>button { width: 100%; border-radius: 12px; height: 3.1em; font-weight: 800; }"
@@ -58,6 +71,7 @@ if not st.session_state.authenticated:
             st.error("❌ الرقم السري غير صحيح")
     st.stop()
 
+
 @st.fragment(run_every=15)
 def live_sabaek_karats():
     try:
@@ -65,7 +79,9 @@ def live_sabaek_karats():
         ounce, chp = data["ounce"], data["chp"]
         buy_24k, sell_24k = data["buy_24k"], data["sell_24k"]
         k22, k21, k18 = data["k22"], data["k21"], data["k18"]
-        src_lbl = data.get("source", "SPOT XAU/USD")
+        k22_sell, k21_sell, k18_sell = data["k22_sell"], data["k21_sell"], data["k18_sell"]
+
+        src_lbl = data.get("source", "AlSabaek Match")
 
         st.session_state["live_ounce"] = ounce
         st.session_state["live_buy_24k"] = buy_24k
@@ -79,37 +95,42 @@ def live_sabaek_karats():
         now_ts = time.time()
         last_sync = st.session_state.get("last_sheet_sync", 0)
         if ounce > 0 and (now_ts - last_sync) >= 300:
-            sheet_dashboard.update_acell("C5", ounce)
-            st.session_state["last_sheet_sync"] = now_ts
-            st.cache_data.clear()
-
-        # حل مشكلة اختفاء الأرقام بجانب "د.ك"
-        display_sell = sell_24k if sell_24k > 0 else 35.500
-        display_buy = buy_24k if buy_24k > 0 else 35.800
-        display_k22 = k22 if k22 > 0 else 32.800
-        display_k21 = k21 if k21 > 0 else 31.300
-        display_k18 = k18 if k18 > 0 else 26.800
+            try:
+                sheet_dashboard.update_acell("C5", ounce)
+                st.session_state["last_sheet_sync"] = now_ts
+                services.get_live_gold.clear()
+            except Exception:
+                pass
 
         ticker_html = (
             f'<div class="sabaek-top"><span class="sabaek-logo">🪙 دار السبائك AI</span>'
-            f'<span style="color:#555555; font-size:0.8rem;">{src_lbl} • 15ث ⏱️</span></div>'
+            f'<span style="color:#B0B0B0; font-size:0.8rem;">{src_lbl} • 15ث ⏱️</span></div>'
             '<div class="gold-ticker-box">'
             f'<div class="gold-ticker-title"><span>🪙 GOLD SPOT (XAU/USD)</span>'
-            f'<span style="color:#E6C25A; font-size: 1.1rem;">بيع 24: {display_sell:.3f} د.ك</span></div>'
+            f'<span style="color:#E6C25A;">د.ك</span></div>'
             f'<div class="gold-ticker-price"><span class="{color_cls}">{ounce:,.3f}</span>'
             f'<span style="font-size:0.9rem; color:#BDBDBD;"> USD </span>'
             f'<span class="{color_cls}" style="font-size:0.95rem;">{arrow} {chp:+.2f}%</span></div>'
             '</div>'
             '<div class="karats-grid">'
-            f'<div class="karat-item"><div class="karat-name">شراء ٢٤</div><div class="karat-val {color_cls}">{display_buy:.3f} د.ك</div></div>'
-            f'<div class="karat-item"><div class="karat-name">عيار ٢٢</div><div class="karat-val {color_cls}">{display_k22:.3f} د.ك</div></div>'
-            f'<div class="karat-item"><div class="karat-name">عيار ٢١</div><div class="karat-val {color_cls}">{display_k21:.3f} د.ك</div></div>'
-            f'<div class="karat-item"><div class="karat-name">عيار ١٨</div><div class="karat-val {color_cls}">{display_k18:.3f} د.ك</div></div>'
+            f'<div class="karat-item"><div class="karat-name">عيار ٢٤</div>'
+            f'<div class="karat-val buy-price">{buy_24k:.3f} د.ك</div>'
+            f'<div class="karat-val sell-price">{sell_24k:.3f} د.ك</div></div>'
+            f'<div class="karat-item"><div class="karat-name">عيار ٢٢</div>'
+            f'<div class="karat-val buy-price">{k22:.3f} د.ك</div>'
+            f'<div class="karat-val sell-price">{k22_sell:.3f} د.ك</div></div>'
+            f'<div class="karat-item"><div class="karat-name">عيار ٢١</div>'
+            f'<div class="karat-val buy-price">{k21:.3f} د.ك</div>'
+            f'<div class="karat-val sell-price">{k21_sell:.3f} د.ك</div></div>'
+            f'<div class="karat-item"><div class="karat-name">عيار ١٨</div>'
+            f'<div class="karat-val buy-price">{k18:.3f} د.ك</div>'
+            f'<div class="karat-val sell-price">{k18_sell:.3f} د.ك</div></div>'
             '</div>'
         )
         st.markdown(ticker_html, unsafe_allow_html=True)
     except Exception as e:
         st.error(f"خطأ في تحديث العيارات: {e}")
+
 
 live_sabaek_karats()
 
@@ -117,28 +138,41 @@ ounce = st.session_state.get("live_ounce", 0.0)
 buy_24k = st.session_state.get("live_buy_24k", 0.0)
 sell_24k = st.session_state.get("live_sell_24k", 0.0)
 
-def _extract_num(val_str):
-    clean_str = str(val_str).replace(",", "").replace("$", "").replace("د.ك", "").replace("ك", "").strip()
-    nums = re.findall(r"[-+]?\d*\.?\d+", clean_str)
-    return float(nums[0]) if nums else 0.0
+_safe_float = views._safe_float
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
-    row = sheet_dashboard.get("A15:D15")
-    vals = next(iter(row), []) if row else []
-    padded = (list(vals) + ["0", "0", "0", "0"])[:4]
-    b, c, d = padded[1], padded[2], padded[3]
-    return str(b).strip() or "0", str(c).strip() or "0", str(d).strip() or "0"
+    try:
+        # ✅ قراءة النطاق A10:E15 كاملاً في طلب واحد (أسرع وأكثر موثوقية)
+        data = sheet_dashboard.get("A10:E15", value_render_option="UNFORMATTED_VALUE")
+        
+        gold_balance, market_value_kwd, avg_cost, cash_balance = "0", "0", "0", "0"
+        
+        if data:
+            # 1. قراءة رصيد الكاش من B10 (الصف الأول في النطاق، العمود الثاني)
+            if len(data) > 0 and len(data[0]) > 1:
+                cash_balance = data[0][1] if data[0][1] is not None else "0"
+            
+            # 2. قراءة بيانات المحفظة من الصف 15 (الصف السادس في النطاق)
+            if len(data) > 5:
+                row15 = data[5]
+                if len(row15) > 0: gold_balance = row15[0] if row15[0] is not None else "0"
+                if len(row15) > 1: market_value_kwd = row15[1] if row15[1] is not None else "0"
+                if len(row15) > 3: avg_cost = row15[3] if row15[3] is not None else "0"
+                
+        return str(gold_balance), str(market_value_kwd), str(avg_cost), str(cash_balance)
+    except Exception as e:
+        print(f"Error reading sheet: {e}")
+        return "0", "0", "0", "0"
 
-gold_balance_str, total_cost_str, avg_cost_str = _get_portfolio_summary()
 
-curr_grams = _extract_num(gold_balance_str)
-curr_total_cost = _extract_num(total_cost_str)
-curr_avg = _extract_num(avg_cost_str)
+gold_balance_str, total_cost_str, avg_cost_str, cash_balance_str = _get_portfolio_summary()
+curr_grams = _safe_float(gold_balance_str)
+curr_total_cost = _safe_float(total_cost_str)
+curr_avg = _safe_float(avg_cost_str)
+curr_cash = _safe_float(cash_balance_str)
 
 if curr_avg <= 0 and curr_grams > 0 and curr_total_cost > 0:
-    if "$" in total_cost_str:
-        curr_total_cost = curr_total_cost * 0.31 
     curr_avg = round(curr_total_cost / curr_grams, 3)
     avg_cost_str = f"{curr_avg:.3f}"
 
@@ -146,6 +180,9 @@ if curr_grams > 0 and sell_24k > 0 and curr_avg > 0:
     net_pnl_kwd = round((sell_24k - curr_avg) * curr_grams, 3)
 else:
     net_pnl_kwd = 0.0
+
+def _refresh_portfolio_cache():
+    _get_portfolio_summary.clear()
 
 page = st.radio(
     "القائمة",
@@ -155,12 +192,12 @@ page = st.radio(
 st.write("")
 
 if page == "🏠 الرئيسية والشموع":
-    views.render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_avg, net_pnl_kwd)
+    views.render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_cash, curr_avg, net_pnl_kwd)
 elif page == "🎯 مناطق الشراء":
     views.render_buy_zones(sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_grams)
 elif page == "🧮 الحاسبة والزكاة":
     views.render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg)
 elif page == "➕ صفقة":
-    views.render_add_trade(sheet_log)
+    views.render_add_trade(sheet_log, refresh_callback=_refresh_portfolio_cache)
 elif page == "📜 السجل":
-    views.render_trade_log(sheet_log)
+    views.render_trade_log(sheet_log, refresh_callback=_refresh_portfolio_cache)
