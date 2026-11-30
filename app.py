@@ -79,6 +79,7 @@ def live_sabaek_karats():
         now_ts = time.time()
         last_sync = st.session_state.get("last_sheet_sync", 0)
         if ounce > 0 and (now_ts - last_sync) >= 300:
+            # تحديث سعر الأونصة في الخلية C5
             sheet_dashboard.update_acell("C5", ounce)
             st.session_state["last_sheet_sync"] = now_ts
             st.cache_data.clear()
@@ -126,12 +127,16 @@ def _extract_num(val_str):
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
-    """قراءة الخلايا B15, C15, D15 بشكل منفصل"""
+    """قراءة الأعمدة الصحيحة من لوحة التحليل العام بناءً على ملف الإكسيل"""
     try:
-        b = sheet_dashboard.acell("B15").value or "0"
-        c = sheet_dashboard.acell("C15").value or "0"
-        d = sheet_dashboard.acell("D15").value or "0"
-        return str(b).strip(), str(c).strip(), str(d).strip()
+        # وفقاً للإكسيل:
+        # A15 = رصيد الذهب الحالي (جم)
+        # F15 = تكلفة الرصيد المحتفظ به (د.ك)
+        # D15 = متوسط تكلفة الجرام (د.ك)
+        a15 = sheet_dashboard.acell("A15").value or "0"
+        f15 = sheet_dashboard.acell("F15").value or "0"
+        d15 = sheet_dashboard.acell("D15").value or "0"
+        return str(a15).strip(), str(f15).strip(), str(d15).strip()
     except Exception:
         return "0", "0", "0"
 
@@ -140,16 +145,6 @@ gold_balance_str, total_cost_str, avg_cost_str = _get_portfolio_summary()
 curr_grams = _extract_num(gold_balance_str)
 curr_total_cost = _extract_num(total_cost_str)
 curr_avg = _extract_num(avg_cost_str)
-
-# 🛠️ معالجة مشكلة العملة: إذا كانت التكلفة (C15) بالدولار، نحولها لدينار (سعر صرف تقريبي 0.307)
-if "$" in total_cost_str:
-    curr_total_cost = round(curr_total_cost * 0.307, 3)
-    total_cost_str = f"{curr_total_cost:,.3f}"
-
-# حساب متوسط التكلفة إذا كان مفقوداً (بقسمة التكلفة على الرصيد)
-if curr_avg <= 0 and curr_grams > 0 and curr_total_cost > 0:
-    curr_avg = round(curr_total_cost / curr_grams, 3)
-    avg_cost_str = f"{curr_avg:.3f}"
 
 # حساب صافي الربح (بناءً على الأرقام الفعلية)
 if curr_grams > 0 and sell_24k > 0 and curr_avg > 0:
@@ -167,11 +162,11 @@ st.write("")
 if page == "🏠 الرئيسية والشموع":
     views.render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_avg, net_pnl_kwd)
     
-    # 🛠️ شاشة تصحيح البيانات (للمطور) لمعرفة ماذا يقرأ الكود من الشيت بالضبط
-    with st.expander("🛠️ مراجعة الأرقام المقروءة من Google Sheets"):
-        st.write(f"الخلية **B15** (الرصيد): `{gold_balance_str}` → الرقم المستخرج: `{curr_grams}`")
-        st.write(f"الخلية **C15** (إجمالي التكلفة): `{total_cost_str}` → الرقم المستخرج: `{curr_total_cost}`")
-        st.write(f"الخلية **D15** (متوسط التكلفة): `{avg_cost_str}` → الرقم المستخرج: `{curr_avg}`")
+    # 🛠️ شاشة تصحيح البيانات لتعرض بالضبط ماذا قرأ الكود من الشيت
+    with st.expander("🛠️ مراجعة الأرقام المقروءة من Google Sheets (مطابقة للإكسيل)"):
+        st.write(f"الخلية **A15** (رصيد الذهب جم): `{gold_balance_str}` → الرقم المستخرج: `{curr_grams}`")
+        st.write(f"الخلية **F15** (إجمالي التكلفة د.ك): `{total_cost_str}` → الرقم المستخرج: `{curr_total_cost}`")
+        st.write(f"الخلية **D15** (متوسط التكلفة د.ك): `{avg_cost_str}` → الرقم المستخرج: `{curr_avg}`")
         st.write(f"سعر البيع الحالي المستخدم لحساب الربح: `{sell_24k}`")
 
 elif page == "🎯 مناطق الشراء":
