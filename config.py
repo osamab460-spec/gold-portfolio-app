@@ -39,12 +39,12 @@ SELL_SPREAD_KWD = 0.295
 ZAKAT_NISAB_GRAMS = 85.0
 ZAKAT_RATE = 0.025
 
+# نماذج Gemini
 GEMINI_MODELS = [
+    "gemini-3.8-flash",
     "gemini-2.5-flash",
     "gemini-2.0-flash",
-    "gemini-1.5-flash",
 ]
-
 def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text):
     return (
         "أنت كبير محللي أسواق الذهب ومستشار مالي في الكويت (تطبيق دار السبائك).\n"
