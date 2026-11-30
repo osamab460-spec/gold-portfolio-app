@@ -127,24 +127,43 @@ def _extract_num(val_str):
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
-    """قراءة الأعمدة الصحيحة من لوحة التحليل العام بناءً على ملف الإكسيل"""
+    """قراءة البيانات مع حل مشكلة القيم الصفرية في F15 و D15"""
     try:
         # وفقاً للإكسيل:
         # A15 = رصيد الذهب الحالي (جم)
-        # F15 = تكلفة الرصيد المحتفظ به (د.ك)
-        # D15 = متوسط تكلفة الجرام (د.ك)
+        # F15 = تكلفة الرصيد المحتفظ به (د.ك) - قد تكون 0 إذا لم تكن المعادلة محدثة
+        # D15 = متوسط تكلفة الجرام (د.ك) - قد تكون 0 إذا لم تكن المعادلة محدثة
+        # C15 = القيمة السوقية بالدولار
         a15 = sheet_dashboard.acell("A15").value or "0"
         f15 = sheet_dashboard.acell("F15").value or "0"
         d15 = sheet_dashboard.acell("D15").value or "0"
-        return str(a15).strip(), str(f15).strip(), str(d15).strip()
+        c15 = sheet_dashboard.acell("C15").value or "0"
+        return str(a15).strip(), str(f15).strip(), str(d15).strip(), str(c15).strip()
     except Exception:
-        return "0", "0", "0"
+        return "0", "0", "0", "0"
 
-gold_balance_str, total_cost_str, avg_cost_str = _get_portfolio_summary()
+gold_balance_str, total_cost_str, avg_cost_str, market_val_usd_str = _get_portfolio_summary()
 
 curr_grams = _extract_num(gold_balance_str)
 curr_total_cost = _extract_num(total_cost_str)
 curr_avg = _extract_num(avg_cost_str)
+curr_market_usd = _extract_num(market_val_usd_str)
+
+# 🛠️ معالجة القيم الصفرية: إذا كانت F15 صفراً، نحاول حساب التكلفة
+if curr_total_cost <= 0:
+    if curr_avg > 0 and curr_grams > 0:
+        # الحساب من متوسط التكلفة
+        curr_total_cost = round(curr_avg * curr_grams, 3)
+        total_cost_str = f"{curr_total_cost:,.3f}"
+    elif curr_market_usd > 0:
+        # الحساب من القيمة السوقية (تقريباً)
+        curr_total_cost = round(curr_market_usd * 0.307, 3)
+        total_cost_str = f"{curr_total_cost:,.3f}"
+
+# 🛠️ معالجة القيم الصفرية: إذا كانت D15 صفراً، نحسب المتوسط
+if curr_avg <= 0 and curr_grams > 0 and curr_total_cost > 0:
+    curr_avg = round(curr_total_cost / curr_grams, 3)
+    avg_cost_str = f"{curr_avg:.3f}"
 
 # حساب صافي الربح (بناءً على الأرقام الفعلية)
 if curr_grams > 0 and sell_24k > 0 and curr_avg > 0:
