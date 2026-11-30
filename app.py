@@ -126,7 +126,7 @@ def _extract_num(val_str):
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
-    """قراءة الخلايا B15, C15, D15 بشكل منفصل لضمان الدقة"""
+    """قراءة الخلايا B15, C15, D15 بشكل منفصل"""
     try:
         b = sheet_dashboard.acell("B15").value or "0"
         c = sheet_dashboard.acell("C15").value or "0"
@@ -141,7 +141,12 @@ curr_grams = _extract_num(gold_balance_str)
 curr_total_cost = _extract_num(total_cost_str)
 curr_avg = _extract_num(avg_cost_str)
 
-# إذا كانت خلية المتوسط (D15) فارغة، نحسبها رياضياً (التكلفة / الرصيد)
+# 🛠️ معالجة مشكلة العملة: إذا كانت التكلفة (C15) بالدولار، نحولها لدينار (سعر صرف تقريبي 0.307)
+if "$" in total_cost_str:
+    curr_total_cost = round(curr_total_cost * 0.307, 3)
+    total_cost_str = f"{curr_total_cost:,.3f}"
+
+# حساب متوسط التكلفة إذا كان مفقوداً (بقسمة التكلفة على الرصيد)
 if curr_avg <= 0 and curr_grams > 0 and curr_total_cost > 0:
     curr_avg = round(curr_total_cost / curr_grams, 3)
     avg_cost_str = f"{curr_avg:.3f}"
