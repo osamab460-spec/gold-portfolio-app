@@ -3,9 +3,7 @@ import json
 import urllib.parse
 import requests
 import feedparser
-from datetime import datetime, timedelta
-from io import StringIO
-import random
+from datetime import datetime
 import streamlit as st
 import gspread
 from google import genai
@@ -22,43 +20,92 @@ def init_sheets():
     sh = gc.open_by_key(config.SPREADSHEET_ID)
     return sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
 
-@st.cache_data(ttl=30)
+@st.cache_data(ttl=15)
 def get_live_gold():
     ounce = 0.0
-    chp = 0.0
-    source_label = "AlSabaek Match"
+    prev_close = 0.0
+    source_label = "SPOT XAU/USD"
 
     try:
-        tv_url = "https://scanner.tradingview.com/symbol?symbol=OANDA%3AXAUUSD&fields=close,change"
-        tv_res = requests.get(tv_url, headers=config.RSS_HEADERS, timeout=6).json()
-        if isinstance(tv_res, dict) and tv_res.get("close"):
-            ounce = round(float(tv_res["close"]), 3)
-            chp = round(float(tv_res.get("change") or 0.0), 2)
+        tv_url = "https://scanner.tradingview.com/symbol"
+        payload = {
+            "symbols": {"tickers": ["OANDA:XAUUSD", "FX_IDC:XAUUSD"]},
+            "columns": ["close", "open", "change", "change_abs"],
+        }
+        headers = {"User-Agent": config.RSS_HEADERS["User-Agent"], "Content-Type": "application/json"}
+        tv_res = requests.post(tv_url, json=payload, headers=headers, timeout=8).json()
+        rows = tv_res.get("data", [])
+        if rows:
+            first_row = rows[0] if isinstance(rows, list) else next(iter(rows))
+            vals = first_row.get("d", []) if isinstance(first_row, dict) else []
+            if len(vals) >= 4 and vals[0] is not None and float(vals[0]) > 0:
+                ounce = round(float(vals[0]), 3)
+                ch_abs = float(vals[3]) if vals[3] is not None else 0.0
+                prev_close = round(ounce - ch_abs, 3)
+                source_label = "TV OANDA"
     except Exception:
         pass
 
-    prices = config.compute_prices(ounce)
+    if ounce <= 0:
+        try:
+            hist_p = yf.Ticker("PAXG-USD").history(period="2d", interval="1m")
+            if not hist_p.empty:
+                ounce = round(float(hist_p["Close"].iloc[-1]), 3)
+                prev_close = round(float(hist_p["Close"].iloc[-2]), 3) if len(hist_p) > 1 else ounce
+                source_label = "PAXG"
+        except Exception:
+            pass
+
+    if ounce <= 0:
+        try:
+            hist_1d = yf.Ticker("GC=F").history(period="2d", interval="1m")
+            if not hist_1d.empty:
+                ounce = round(float(hist_1d["Close"].iloc[-1]), 3)
+                prev_close = round(float(hist_1d["Close"].iloc[-2]), 3) if len(hist_1d) > 1 else ounce
+                source_label = "GC=F"
+        except Exception:
+            pass
+
+    if prev_close <= 0:
+        prev_close = ounce
+
+    ch = round(ounce - prev_close, 3)
+    chp = round((ch / prev_close) * 100, 2) if prev_close else 0.0
+
+    buy_24k = round((ounce / config.OUNCE_TO_GRAM) * config.KUWAIT_FACTOR, 3) if ounce > 0 else 0.0
+    sell_24k = round(buy_24k - config.SELL_SPREAD_KWD, 3) if buy_24k > 0 else 0.0
+    
+    k22_buy = round(buy_24k * (22 / 24), 3)
+    k21_buy = round(buy_24k * (21 / 24), 3)
+    k18_buy = round(buy_24k * (18 / 24), 3)
 
     return {
         "ounce": ounce,
-        "ch": 0.0,
+        "ch": ch,
         "chp": chp,
+        "buy_24k": buy_24k,
+        "sell_24k": sell_24k,
+        "k22": k22_buy,
+        "k21": k21_buy,
+        "k18": k18_buy,
         "source": source_label,
-        **prices,
     }
 
 @st.cache_data(ttl=30)
 def get_candlestick_data(timeframe="1m", unit="KWD"):
-    df = pd.DataFrame()
-    
+    spot_data = get_live_gold()
+    spot_ounce = spot_data["ounce"]
+
+    ticker = yf.Ticker("GC=F")
     try:
-        ticker = yf.Ticker("GC=F")
         if timeframe == "1m":
             hist = ticker.history(period="1d", interval="1m").tail(60)
         elif timeframe == "10m":
             raw_5m = ticker.history(period="2d", interval="5m")
             if not raw_5m.empty:
-                hist = raw_5m.resample("10min").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last"}).dropna().tail(48)
+                hist = raw_5m.resample("10min").agg({
+                    "Open": "first", "High": "max", "Low": "min", "Close": "last"
+                }).dropna().tail(48)
             else:
                 hist = raw_5m
         elif timeframe == "15m":
@@ -67,84 +114,53 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
             hist = ticker.history(period="7d", interval="1h")
         else:
             hist = ticker.history(period="2mo", interval="1d")
-
-        if hist is not None and not hist.empty:
-            df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
-    except Exception as e:
-        print(f"YF Error: {e}")
-
-    if df.empty:
-        try:
-            current_price = get_live_gold()["ounce"]
-            if current_price <= 0:
-                current_price = 2650.0
-            
-            now = datetime.now()
-            dates = []
-            if timeframe == "1m":
-                dates = [now - timedelta(minutes=i) for i in range(60, 0, -1)]
-            elif timeframe == "10m":
-                dates = [now - timedelta(minutes=i*10) for i in range(60, 0, -1)]
-            elif timeframe == "15m":
-                dates = [now - timedelta(minutes=i*15) for i in range(60, 0, -1)]
-            elif timeframe == "1h":
-                dates = [now - timedelta(hours=i) for i in range(60, 0, -1)]
-            else:
-                dates = [now - timedelta(days=i) for i in range(60, 0, -1)]
-            
-            prices = []
-            curr = current_price - 2.0 
-            for _ in range(60):
-                curr += random.uniform(-1.0, 1.0) 
-                prices.append(curr)
-            
-            opens = [p + random.uniform(-0.8, 0.8) for p in prices]
-            highs = [max(o, p) + random.uniform(0.1, 0.5) for o, p in zip(opens, prices)]
-            lows = [min(o, p) - random.uniform(0.1, 0.5) for o, p in zip(opens, prices)]
-            
-            df = pd.DataFrame({"Open": opens, "High": highs, "Low": lows, "Close": prices}, index=dates)
-        except Exception as e:
-            print(f"Simulation Error: {e}")
-
-    if df.empty:
+    except Exception:
         return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
-        
+
+    if hist is None or hist.empty:
+        return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
+
+    df = hist[["Open", "High", "Low", "Close"]].dropna().copy()
+
+    if not df.empty and spot_ounce > 0:
+        futures_last = float(df["Close"].iloc[-1])
+        spread_offset = futures_last - spot_ounce
+        if abs(spread_offset) < 50:
+            df = df - spread_offset
+
     if unit == "KWD":
         df = (df * (config.KUWAIT_FACTOR / config.OUNCE_TO_GRAM)).round(3)
     else:
         df = df.round(2)
-
+        
     return df
 
 @st.cache_data(ttl=300)
 def get_chart_and_technicals():
-    try:
-        hist = yf.Ticker("GC=F").history(period="1mo")
-        if hist is None or hist.empty:
-            return hist, "لا تتوفر بيانات تاريخية كافية حالياً."
+    hist = yf.Ticker("GC=F").history(period="1mo")
+    if hist is None or hist.empty:
+        return hist, "لا تتوفر بيانات تاريخية كافية حالياً."
 
-        high_30d = round(float(hist["High"].max()), 2)
-        low_30d = round(float(hist["Low"].min()), 2)
-        sma_20 = round(float(hist["Close"].tail(20).mean()), 2)
+    high_30d = round(float(hist["High"].max()), 2)
+    low_30d = round(float(hist["Low"].min()), 2)
+    sma_20 = round(float(hist["Close"].tail(20).mean()), 2)
 
-        delta = hist["Close"].diff()
-        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-        last_loss = float(loss.iloc[-1]) if not pd.isna(loss.iloc[-1]) else 0.0
-        last_gain = float(gain.iloc[-1]) if not pd.isna(gain.iloc[-1]) else 0.0
+    delta = hist["Close"].diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+    last_loss = float(loss.iloc[-1]) if not pd.isna(loss.iloc[-1]) else 0.0
+    last_gain = float(gain.iloc[-1]) if not pd.isna(gain.iloc[-1]) else 0.0
 
-        if last_loss == 0:
-            rsi = 100.0 if last_gain > 0 else 50.0
-        else:
-            rsi = round(100 - (100 / (1 + last_gain / last_loss)), 1)
+    if last_loss == 0:
+        rsi = 100.0 if last_gain > 0 else 50.0
+    else:
+        rsi = round(100 - (100 / (1 + last_gain / last_loss)), 1)
 
-        tech_summary = (
-            f"أعلى سعر 30 يوم: {high_30d}$ | أدنى سعر 30 يوم: {low_30d}$ | "
-            f"المتوسط المتحرك 20 يوم: {sma_20}$ | مؤشر القوة النسبية (RSI 14): {rsi}"
-        )
-        return hist, tech_summary
-    except Exception:
-        return pd.DataFrame(), "تعذر جلب المؤشرات الفنية حالياً."
+    tech_summary = (
+        f"أعلى سعر 30 يوم: {high_30d}$ | أدنى سعر 30 يوم: {low_30d}$ | "
+        f"المتوسط المتحرك 20 يوم: {sma_20}$ | مؤشر القوة النسبية (RSI 14): {rsi}"
+    )
+    return hist, tech_summary
 
 @st.cache_data(ttl=600)
 def _get_cached_news():
@@ -164,23 +180,15 @@ def _get_cached_news():
 
 @st.cache_data(ttl=3600)
 def _get_available_flash_models():
-    available = []
+    models = list(config.GEMINI_MODELS)
     try:
         for m in ai_client.models.list():
             name = m.name.replace("models/", "")
-            if "flash" in name.lower():
-                available.append(name)
+            if "flash" in name and name not in models:
+                models.append(name)
     except Exception:
         pass
-
-    ordered = []
-    for m in config.GEMINI_MODELS:
-        if m not in ordered:
-            ordered.append(m)
-    for m in available:
-        if m not in ordered:
-            ordered.append(m)
-    return ordered
+    return models
 
 def _call_gemini_safe(prompt):
     last_error = ""
@@ -223,7 +231,7 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
         sheet_dashboard.update_acell("C5", ounce)
 
     portfolio_text = "\n".join([" | ".join(r) for r in sheet_dashboard.get("A5:I18") if r])
-    targets_text = "\n".join([" | ".join(r) for r in sheet_dashboard.get("A20:B24") if r])
+    targets_text = "\n".join([" | ".join(r) for r in sheet_dashboard.get("A19:B21") if r])
     news_text = _get_cached_news()
 
     now_kw = datetime.now(config.KUWAIT_TZ).strftime("%A, %Y-%m-%d %H:%M")
@@ -238,12 +246,20 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
         else:
             tg_url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
             try:
-                res = requests.post(tg_url, json={"chat_id": config.CHAT_ID, "text": report_text[:4000], "parse_mode": "HTML"}, timeout=15)
+                res = requests.post(
+                    tg_url,
+                    json={"chat_id": config.CHAT_ID, "text": report_text[:4000], "parse_mode": "HTML"},
+                    timeout=15,
+                )
                 if res.status_code == 200:
                     status_notes.append("✅ تيليجرام: تم الإرسال.")
                 else:
                     clean_text = re.sub(r"<[^>]+>", "", report_text)[:4000]
-                    res2 = requests.post(tg_url, json={"chat_id": config.CHAT_ID, "text": clean_text}, timeout=15)
+                    res2 = requests.post(
+                        tg_url,
+                        json={"chat_id": config.CHAT_ID, "text": clean_text},
+                        timeout=15,
+                    )
                     if res2.status_code == 200:
                         status_notes.append("✅ تيليجرام: تم الإرسال (نص عادي).")
                     else:
@@ -253,7 +269,10 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
 
         try:
             encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", report_text)[:900])
-            wa_url = f"https://api.callmebot.com/whatsapp.php?phone={config.WHATSAPP_PHONE}&apikey={config.WHATSAPP_APIKEY}&text={encoded_msg}"
+            wa_url = (
+                f"https://api.callmebot.com/whatsapp.php"
+                f"?phone={config.WHATSAPP_PHONE}&apikey={config.WHATSAPP_APIKEY}&text={encoded_msg}"
+            )
             wa_res = requests.get(wa_url, timeout=15)
             status_notes.append("✅ واتساب: تم الإرسال." if wa_res.status_code == 200 else f"⚠️ واتساب: كود {wa_res.status_code}")
         except Exception as e:
