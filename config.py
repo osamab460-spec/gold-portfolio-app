@@ -39,10 +39,11 @@ SELL_SPREAD_KWD = 0.295
 ZAKAT_NISAB_GRAMS = 85.0
 ZAKAT_RATE = 0.025
 
-# ✅ نماذج Gemini المحدثة (تمت إزالة gemini-2.0-flash و 1.5-flash الموقوفين)
+# ✅ تم تحديث النماذج: تمت إزالة gemini-2.5-flash الموقوف للمستخدمين الجدد
+# النماذج الحالية المتاحة والموصى بها هي gemini-3.8-flash و gemini-3.5-flash
 GEMINI_MODELS = [
-    "gemini-3.8-flash",    
-    "gemini-2.5-flash",    
+    "gemini-3.8-flash",    # النموذج الأساسي الموصى به من Google
+    "gemini-3.5-flash",    # نموذج احتياطي مستقر
 ]
 
 def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text):
