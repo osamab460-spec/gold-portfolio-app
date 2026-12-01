@@ -125,7 +125,7 @@ def run_quarter_hourly_monitor():
     buy_24k = round((ounce / config.OUNCE_TO_GRAM) * config.KUWAIT_FACTOR, 3)
     sell_24k = round(buy_24k - config.SELL_SPREAD_KWD, 3)
 
-    # 1. قراءة جميع القيم المطلوبة من لوحة التحكم في طلب واحد (Batch Get) لتقليل الضغط على API
+    # 1. قراءة جميع القيم المطلوبة من لوحة التحكم في طلب واحد (Batch Get)
     try:
         batch_data = sheet_dashboard.batch_get(["A5:N21"])
         grid = batch_data[0] if batch_data else []
@@ -204,7 +204,7 @@ def run_quarter_hourly_monitor():
     sma_12h = round(float(hist_1h["Close"].tail(12).mean()), 2)
     current_trend = "UP" if ounce > sma_12h else "DOWN"
 
-    # 2. تجميع كل تحديثات الخلايا (C5, N5, K5, L5) في طلب كتابة واحد (Batch Update) مع إعادة المحاولة
+    # 2. تجميع كل تحديثات الخلايا (C5, N5, K5, L5) في طلب كتابة واحد مع إعادة المحاولة
     updates = []
     if ounce > 0:
         updates.append({"range": "C5", "values": [[float(ounce)]]})
@@ -225,3 +225,5 @@ def run_quarter_hourly_monitor():
 
     for attempt in range(3):
         try:
+            sheet_dashboard.batch_update(updates)
+            break
