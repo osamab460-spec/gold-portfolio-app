@@ -227,3 +227,4 @@ def run_quarter_hourly_monitor():
         try:
             sheet_dashboard.batch_update(updates)
             break
+
