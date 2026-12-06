@@ -20,6 +20,13 @@ def init_sheets():
     sh = gc.open_by_key(config.SPREADSHEET_ID)
     return sh, sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
 
+def get_service_account_email():
+    try:
+        creds_dict = json.loads(st.secrets["GOOGLE_CREDENTIALS"])
+        return creds_dict.get("client_email", "غير محدد")
+    except Exception:
+        return "تعذر قراءة البريد من Secrets"
+
 @st.cache_data(ttl=15)
 def get_live_gold():
     ounce = 0.0
@@ -225,10 +232,14 @@ def _clean_telegram_token(raw):
     return raw
 
 def generate_and_send_report(sh, sheet_dashboard, send_notifications=False):
+    status_notes = []
     data = get_live_gold()
     ounce, ch, chp, buy_24k = data["ounce"], data["ch"], data["chp"], data["buy_24k"]
     if ounce > 0:
-        sheet_dashboard.update_acell("C5", ounce)
+        try:
+            sheet_dashboard.update_acell("C5", ounce)
+        except Exception as e:
+            status_notes.append(f"⚠️ تنبيه الشيت (تعذر تحديث C5): {e}")
 
     portfolio_text = "\n".join([" | ".join(r) for r in sheet_dashboard.get("A5:I18") if r])
 
@@ -245,7 +256,6 @@ def generate_and_send_report(sh, sheet_dashboard, send_notifications=False):
     prompt = config.build_report_prompt(now_kw, ounce, ch, chp, buy_24k, portfolio_text, targets_text, news_text)
     report_text = _call_gemini_safe(prompt)
 
-    status_notes = []
     if send_notifications and not report_text.startswith("⚠️"):
         tg_token = _clean_telegram_token(st.secrets.get("TELEGRAM_TOKEN", ""))
         if not tg_token or not config.CHAT_ID:
