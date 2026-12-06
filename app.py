@@ -79,9 +79,12 @@ def live_sabaek_karats():
         now_ts = time.time()
         last_sync = st.session_state.get("last_sheet_sync", 0)
         if ounce > 0 and (now_ts - last_sync) >= 300:
-            sheet_dashboard.update_acell("C5", ounce)
-            st.session_state["last_sheet_sync"] = now_ts
-            st.cache_data.clear()
+            try:
+                sheet_dashboard.update_acell("C5", ounce)
+                st.session_state["last_sheet_sync"] = now_ts
+                st.cache_data.clear()
+            except Exception as sync_err:
+                st.session_state["sheet_sync_warn"] = str(sync_err)
 
         display_sell = sell_24k if sell_24k > 0 else 35.500
         display_buy = buy_24k if buy_24k > 0 else 35.800
@@ -170,6 +173,9 @@ if page == "🏠 الرئيسية والشموع":
     views.render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_avg, net_pnl_kwd)
 
     with st.expander("🛠️ مراجعة الأرقام المقروءة من Google Sheets (مطابقة للإكسيل)"):
+        st.write(f"بريد حساب الخدمة المقروء من Secrets: `{services.get_service_account_email()}`")
+        if st.session_state.get("sheet_sync_warn"):
+            st.warning(f"تنبيه مزامنة الشيت: {st.session_state['sheet_sync_warn']}")
         st.write(f"الخلية **A15** (رصيد الذهب جم): `{gold_balance_str}` → الرقم المستخرج: `{curr_grams}`")
         st.write(f"الخلية **F15** (إجمالي التكلفة د.ك): `{total_cost_str}` → الرقم المستخرج: `{curr_total_cost}`")
         st.write(f"الخلية **D15** (متوسط التكلفة د.ك): `{avg_cost_str}` → الرقم المستخرج: `{curr_avg}`")
