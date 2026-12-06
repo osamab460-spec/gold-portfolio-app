@@ -27,7 +27,7 @@ def get_live_gold():
     source_label = "SPOT XAU/USD"
 
     try:
-        tv_url = "https://tradingview.com"
+        tv_url = "https://scanner.tradingview.com/symbol"
         payload = {
             "symbols": {"tickers": ["OANDA:XAUUSD", "FX_IDC:XAUUSD"]},
             "columns": ["close", "open", "change", "change_abs"],
@@ -251,7 +251,7 @@ def generate_and_send_report(sh, sheet_dashboard, send_notifications=False):
         if not tg_token or not config.CHAT_ID:
             status_notes.append("❌ تيليجرام: مفتاح TELEGRAM_TOKEN أو CHAT_ID غير موجود.")
         else:
-            tg_url = f"https://telegram.org{tg_token}/sendMessage"
+            tg_url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
             try:
                 res = requests.post(
                     tg_url,
@@ -267,3 +267,24 @@ def generate_and_send_report(sh, sheet_dashboard, send_notifications=False):
                         json={"chat_id": config.CHAT_ID, "text": clean_text},
                         timeout=15,
                     )
+                    if res2.status_code == 200:
+                        status_notes.append("✅ تيليجرام: تم الإرسال (نص عادي).")
+                    else:
+                        status_notes.append(f"❌ تيليجرام فشل ({res2.status_code}): {res2.text[:120]}")
+            except Exception as e:
+                status_notes.append(f"❌ تيليجرام: {e}")
+
+        if config.WHATSAPP_PHONE and config.WHATSAPP_APIKEY:
+            try:
+                encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", report_text)[:900])
+                wa_url = (
+                    f"https://api.callmebot.com/whatsapp.php"
+                    f"?phone={config.WHATSAPP_PHONE}&apikey={config.WHATSAPP_APIKEY}&text={encoded_msg}"
+                )
+                wa_res = requests.get(wa_url, timeout=15)
+                status_notes.append("✅ واتساب: تم الإرسال." if wa_res.status_code == 200 else f"⚠️ واتساب: كود {wa_res.status_code}")
+            except Exception as e:
+                status_notes.append(f"⚠️ واتساب: {e}")
+
+    header_status = "<br>".join(status_notes) + "<hr>" if status_notes else ""
+    return header_status + report_text
