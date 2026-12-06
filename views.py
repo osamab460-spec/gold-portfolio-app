@@ -201,3 +201,4 @@ def render_trade_log(sheet_log):
             st.cache_data.clear()
             st.warning("تم حذف آخر صفقة وتحديث الرصيد!")
             st.rerun()
+
