@@ -32,10 +32,10 @@ css_style = (
 )
 st.markdown(css_style, unsafe_allow_html=True)
 
-sheet_dashboard, sheet_log = services.init_sheets()
+sh, sheet_dashboard, sheet_log = services.init_sheets()
 
 if st.query_params.get("cron") == "run":
-    services.generate_and_send_report(sheet_dashboard, send_notifications=True)
+    services.generate_and_send_report(sh, sheet_dashboard, send_notifications=True)
     st.success("CRON_OK")
     st.stop()
 
@@ -79,7 +79,6 @@ def live_sabaek_karats():
         now_ts = time.time()
         last_sync = st.session_state.get("last_sheet_sync", 0)
         if ounce > 0 and (now_ts - last_sync) >= 300:
-            # تحديث سعر الأونصة في الخلية C5
             sheet_dashboard.update_acell("C5", ounce)
             st.session_state["last_sheet_sync"] = now_ts
             st.cache_data.clear()
@@ -118,7 +117,6 @@ buy_24k = st.session_state.get("live_buy_24k", 0.0)
 sell_24k = st.session_state.get("live_sell_24k", 0.0)
 
 def _extract_num(val_str):
-    """استخراج الرقم فقط وتجاهل أي رموز عملة (مثل $ أو د.ك)"""
     if not val_str:
         return 0.0
     clean_str = str(val_str).replace(",", "").replace("$", "").replace("د.ك", "").replace("ك", "").strip()
@@ -127,17 +125,12 @@ def _extract_num(val_str):
 
 @st.cache_data(ttl=60)
 def _get_portfolio_summary():
-    """قراءة البيانات مع حل مشكلة القيم الصفرية في F15 و D15"""
     try:
-        # وفقاً للإكسيل:
-        # A15 = رصيد الذهب الحالي (جم)
-        # F15 = تكلفة الرصيد المحتفظ به (د.ك) - قد تكون 0 إذا لم تكن المعادلة محدثة
-        # D15 = متوسط تكلفة الجرام (د.ك) - قد تكون 0 إذا لم تكن المعادلة محدثة
-        # C15 = القيمة السوقية بالدولار
-        a15 = sheet_dashboard.acell("A15").value or "0"
-        f15 = sheet_dashboard.acell("F15").value or "0"
-        d15 = sheet_dashboard.acell("D15").value or "0"
-        c15 = sheet_dashboard.acell("C15").value or "0"
+        vals = sheet_dashboard.batch_get(["A15:F15"])[0][0]
+        a15 = vals[0] if len(vals) > 0 else "0"
+        c15 = vals[2] if len(vals) > 2 else "0"
+        d15 = vals[3] if len(vals) > 3 else "0"
+        f15 = vals[5] if len(vals) > 5 else "0"
         return str(a15).strip(), str(f15).strip(), str(d15).strip(), str(c15).strip()
     except Exception:
         return "0", "0", "0", "0"
@@ -149,23 +142,18 @@ curr_total_cost = _extract_num(total_cost_str)
 curr_avg = _extract_num(avg_cost_str)
 curr_market_usd = _extract_num(market_val_usd_str)
 
-# 🛠️ معالجة القيم الصفرية: إذا كانت F15 صفراً، نحاول حساب التكلفة
 if curr_total_cost <= 0:
     if curr_avg > 0 and curr_grams > 0:
-        # الحساب من متوسط التكلفة
         curr_total_cost = round(curr_avg * curr_grams, 3)
         total_cost_str = f"{curr_total_cost:,.3f}"
     elif curr_market_usd > 0:
-        # الحساب من القيمة السوقية (تقريباً)
         curr_total_cost = round(curr_market_usd * 0.307, 3)
         total_cost_str = f"{curr_total_cost:,.3f}"
 
-# 🛠️ معالجة القيم الصفرية: إذا كانت D15 صفراً، نحسب المتوسط
 if curr_avg <= 0 and curr_grams > 0 and curr_total_cost > 0:
     curr_avg = round(curr_total_cost / curr_grams, 3)
     avg_cost_str = f"{curr_avg:.3f}"
 
-# حساب صافي الربح (بناءً على الأرقام الفعلية)
 if curr_grams > 0 and sell_24k > 0 and curr_avg > 0:
     net_pnl_kwd = round((sell_24k - curr_avg) * curr_grams, 3)
 else:
@@ -180,8 +168,7 @@ st.write("")
 
 if page == "🏠 الرئيسية والشموع":
     views.render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_avg, net_pnl_kwd)
-    
-    # 🛠️ شاشة تصحيح البيانات لتعرض بالضبط ماذا قرأ الكود من الشيت
+
     with st.expander("🛠️ مراجعة الأرقام المقروءة من Google Sheets (مطابقة للإكسيل)"):
         st.write(f"الخلية **A15** (رصيد الذهب جم): `{gold_balance_str}` → الرقم المستخرج: `{curr_grams}`")
         st.write(f"الخلية **F15** (إجمالي التكلفة د.ك): `{total_cost_str}` → الرقم المستخرج: `{curr_total_cost}`")
@@ -189,7 +176,7 @@ if page == "🏠 الرئيسية والشموع":
         st.write(f"سعر البيع الحالي المستخدم لحساب الربح: `{sell_24k}`")
 
 elif page == "🎯 مناطق الشراء":
-    views.render_buy_zones(sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_grams)
+    views.render_buy_zones(sh, sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_grams)
 elif page == "🧮 الحاسبة والزكاة":
     views.render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg)
 elif page == "➕ صفقة":
