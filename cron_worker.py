@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import urllib.parse
 import requests
 import feedparser
 from datetime import datetime
@@ -28,15 +29,17 @@ GOOGLE_CREDENTIALS = os.environ.get("GOOGLE_CREDENTIALS", "")
 if not GOOGLE_CREDENTIALS:
     raise RuntimeError("GOOGLE_CREDENTIALS غير موجود.")
 NTFY_TOPIC = _env("NTFY_TOPIC", "semsem_gold_kw_99")
+WHATSAPP_PHONE = _env("WHATSAPP_PHONE")
+WHATSAPP_APIKEY = _env("WHATSAPP_APIKEY")
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 
 def get_spot_ounce():
     try:
         tv_url = "https://tradingview.com"
-        payload = {"symbols": {"tickers": ["OANDA:XAUUSD"]}, "columns": ["close"]}
+        payload = {"symbols": {"tickers": ["OANDA:XAUUSD", "FX_IDC:XAUUSD"]}, "columns": ["close"]}
         headers = {"User-Agent": config.RSS_HEADERS["User-Agent"], "Content-Type": "application/json"}
-        tv_res = requests.post(tv_url, json=payload, headers=headers, timeout=6).json()
+        tv_res = requests.post(tv_url, json=payload, headers=headers, timeout=8).json()
         rows = tv_res.get("data", [])
         if rows:
             first = rows[0] if isinstance(rows, list) else next(iter(rows))
@@ -56,7 +59,16 @@ def get_spot_ounce():
 
 def call_gemini_safe(prompt):
     last_err = ""
-    for model_name in config.GEMINI_MODELS:
+    models_to_try = list(config.GEMINI_MODELS)
+    try:
+        for m in ai_client.models.list():
+            name = m.name.replace("models/", "")
+            if "flash" in name and name not in models_to_try:
+                models_to_try.append(name)
+    except Exception:
+        pass
+
+    for model_name in models_to_try:
         try:
             res = ai_client.models.generate_content(model=model_name, contents=prompt)
             txt = getattr(res, "text", None)
@@ -102,6 +114,17 @@ def send_all_channels(title, html_message, is_urgent=False):
         except Exception as e:
             print("ntfy warning:", e)
 
+    if WHATSAPP_PHONE and WHATSAPP_APIKEY:
+        try:
+            encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", html_message)[:900])
+            wa_url = (
+                f"https://callmebot.com"
+                f"?phone={WHATSAPP_PHONE}&apikey={WHATSAPP_APIKEY}&text={encoded_msg}"
+            )
+            requests.get(wa_url, timeout=15)
+        except Exception as e:
+            print("WhatsApp warning:", e)
+
 def run_quarter_hourly_monitor():
     gc = gspread.service_account_from_dict(json.loads(GOOGLE_CREDENTIALS))
     sh = gc.open_by_key(config.SPREADSHEET_ID)
@@ -126,7 +149,7 @@ def run_quarter_hourly_monitor():
     sell_24k = round(buy_24k - config.SELL_SPREAD_KWD, 3)
 
     try:
-        batch_data = sheet_dashboard.batch_get(["A5:N21"])
+        batch_data = sheet_dashboard.batch_get(["A5:N18"])
         grid = batch_data[0] if batch_data else []
 
         def get_cell_val(r_idx, c_idx, default=""):
@@ -134,7 +157,7 @@ def run_quarter_hourly_monitor():
                 return str(grid[r_idx][c_idx]).strip()
             return default
 
-        curr_grams = float(get_cell_val(10, 1, "0").replace(",", "") or "0")
+        curr_grams = float(get_cell_val(10, 0, "0").replace(",", "") or "0")
         curr_avg = float(get_cell_val(10, 3, "0").replace(",", "") or "0")
 
         val_1h = get_cell_val(0, 10)
@@ -144,14 +167,20 @@ def run_quarter_hourly_monitor():
         last_15m = float(val_15m.replace(",", "")) if val_15m else ounce
 
         portfolio_rows = [r[:9] for r in grid[0:14] if any(r[:9])]
-        targets_rows = [r[:2] for r in grid[14:17] if any(r[:2])]
         portfolio_text = "\n".join([" | ".join(r) for r in portfolio_rows])
-        targets_text = "\n".join([" | ".join(r) for r in targets_rows])
     except Exception as e:
         print("⚠️ تعذر قراءة بيانات اللوحة بالكامل:", e)
         curr_grams, curr_avg = 0.0, 0.0
         last_15m, last_1h, last_trend = ounce, ounce, "NEUTRAL"
-        portfolio_text, targets_text = "", ""
+        portfolio_text = ""
+
+    targets_text = ""
+    try:
+        sheet_conv = sh.worksheet(config.SHEET_CONVERTER_NAME)
+        t_rows = sheet_conv.get("A18:B20")
+        targets_text = "\n".join([" | ".join(r) for r in t_rows if r])
+    except Exception as e:
+        print("Targets sheet check:", e)
 
     try:
         sheet_alerts = sh.worksheet(config.SHEET_ALERTS_NAME)
@@ -209,88 +238,3 @@ def run_quarter_hourly_monitor():
         if not alert_header:
             if last_trend == "DOWN" and current_trend == "UP" and diff_1h >= 6.0:
                 alert_header = "🔄📈 <b>تنبيه انقلاب صعودي: الذهب يرتد ويخترق المقاومة الساعية!</b>"
-            elif last_trend == "UP" and current_trend == "DOWN" and diff_1h <= -6.0:
-                alert_header = "🔄📉 <b>تنبيه انقلاب هبوطي: الذهب يكسر الدعم الساعي ويتجه للهبوط!</b>"
-            elif diff_1h >= 12.0:
-                alert_header = f"🚀 <b>قفزة صعودية ساعية: الذهب ارتفع +{diff_1h}$ خلال ساعة!</b>"
-            elif diff_1h <= -12.0:
-                alert_header = f"🔻 <b>هبوط ساعي سريع: الذهب تراجع {diff_1h}$ خلال ساعة!</b>"
-        updates.append({"range": "K5", "values": [[float(ounce)]]})
-        updates.append({"range": "L5", "values": [[current_trend]]})
-
-    for attempt in range(3):
-        try:
-            sheet_dashboard.batch_update(updates)
-            break
-        except gspread.exceptions.APIError as e:
-            print(f"❌ خطأ Google Sheets API (محاولة {attempt + 1}/3): {e.response.text}")
-            if attempt < 2:
-                time.sleep(5)
-            else:
-                raise
-
-    if alert_header:
-        alert_prompt = (
-            "أنت مستشاري المالي لأسواق الذهب في الكويت (دار السبائك).\n"
-            f"حدث الآن تحرك سعري هام: {alert_header}\n"
-            f"- السعر الحالي للأونصة: {ounce}$ (ربع ساعة: {diff_15m:+}$ | ساعة: {diff_1h:+}$)\n"
-            f"- شراء 24: {buy_24k} د.ك | بيع 24: {sell_24k} د.ك\n"
-            f"- محفظتي: {portfolio_text}\n"
-            "اكتب تنبيهاً عاجلاً ومختصراً (4 أسطر) بتنسيق HTML (وسم <b> فقط)."
-        )
-        send_all_channels(
-            f"إنذار ذهب عاجل: {buy_24k} د.ك",
-            f"{alert_header}\n\n{call_gemini_safe(alert_prompt)}",
-            is_urgent=True,
-        )
-
-    if hh == 14 and mm < 15:
-        for url in config.RSS_NEWS_URLS:
-            try:
-                res = requests.get(url, timeout=5, headers=config.RSS_HEADERS)
-                feed = feedparser.parse(res.content)
-                headlines = " | ".join([e.title for e in feed.entries[:8]])
-                if not headlines:
-                    continue
-                keys = ("CPI", "FOMC", "Fed", "NFP", "Non-Farm", "Powell", "Interest Rate", "Inflation")
-                if any(k.lower() in headlines.lower() for k in keys):
-                    macro_prompt = (
-                        f"أنت محلل أسواق الذهب. افحص عناوين الأخبار التالية اليوم ({now_kw}):\n"
-                        f"{headlines}\n"
-                        "إذا كان هناك بيان اقتصادي أمريكي هام اليوم (CPI/FOMC/NFP)، اكتب تنبيهاً (3 أسطر) "
-                        "بتنسيق HTML (وسم <b> فقط) يوضح الموعد بتوقيت الكويت وتأثيره على الذهب."
-                    )
-                    send_all_channels(
-                        "⚠️ بيان اقتصادي أمريكي مؤثر اليوم",
-                        "📅⚠️ <b>تنبيه أخبار اقتصادية هامة اليوم:</b>\n\n" + call_gemini_safe(macro_prompt),
-                        is_urgent=True,
-                    )
-                    break
-            except Exception:
-                continue
-
-    if (hh in (10, 14, 18, 22) and mm < 15) or os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
-        news_titles = []
-        for url in config.RSS_NEWS_URLS:
-            try:
-                res = requests.get(url, timeout=5, headers=config.RSS_HEADERS)
-                feed = feedparser.parse(res.content)
-                news_titles.extend([e.title for e in feed.entries[:4]])
-                if len(news_titles) >= 7:
-                    break
-            except Exception:
-                continue
-        news_text = "\n".join(news_titles[:7]) or "لا توجد أخبار حالياً."
-        prompt = config.build_report_prompt(
-            now_kw, ounce, ch_day, chp_day, buy_24k, portfolio_text, targets_text, news_text
-        )
-        send_all_channels(
-            f"تقرير دار السبائك: {buy_24k} د.ك",
-            call_gemini_safe(prompt),
-            is_urgent=False,
-        )
-
-    print(f"Checked at {now_kw} | Ounce: {ounce}$")
-
-if __name__ == "__main__":
-    run_quarter_hourly_monitor()
