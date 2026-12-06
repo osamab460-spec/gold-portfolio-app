@@ -46,14 +46,14 @@ def render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_a
                     fill="tozeroy", fillcolor="rgba(230, 194, 90, 0.12)", name="السعر",
                 )
             fig = go.Figure(data=[trace])
-            
+
             if show_avg and unit_code == "KWD" and curr_avg > 0:
                 fig.add_hline(
                     y=curr_avg, line_dash="dash", line_color="#FFD700", line_width=1.8,
                     annotation_text=f"متوسطك: {curr_avg:.3f}",
                     annotation_position="top right", annotation_font_color="#FFD700",
                 )
-            
+
             fig.update_layout(
                 template="plotly_dark", paper_bgcolor="#1C1C1E", plot_bgcolor="#141416",
                 height=360, margin=dict(l=8, r=8, t=25, b=8),
@@ -83,7 +83,7 @@ def render_home_and_chart(gold_balance_str, total_cost_str, avg_cost_str, curr_a
     )
     st.markdown(grid_html, unsafe_allow_html=True)
 
-def render_buy_zones(sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_grams):
+def render_buy_zones(sh, sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_grams):
     st.subheader("🎯 اقتراح أفضل أسعار الشراء")
     if st.button("🔍 استخرج أفضل 3 مناطق شراء الآن"):
         st.info("⏳ جاري تحليل الشارت والأخبار...")
@@ -102,7 +102,7 @@ def render_buy_zones(sheet_dashboard, ounce, buy_24k, sell_24k, curr_avg, curr_g
     st.divider()
     if st.button("📢 إرسال التقرير الشامل لتيليجرام وواتساب"):
         st.info("⏳ جاري الإرسال...")
-        rep = services.generate_and_send_report(sheet_dashboard, send_notifications=True)
+        rep = services.generate_and_send_report(sh, sheet_dashboard, send_notifications=True)
         st.markdown(rep, unsafe_allow_html=True)
 
 def render_calculator_and_zakat(buy_24k, sell_24k, curr_grams, curr_avg):
