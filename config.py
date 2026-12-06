@@ -9,23 +9,24 @@ def _get_secret(key, default=""):
         return str(os.environ.get(key, default)).strip()
 
 # ================= إعدادات Google Sheets =================
-SPREADSHEET_ID = "11s82rxEoX0TwGgzyp8LTYC2XeWJK9Jp3hk_KS14szuo"
+SPREADSHEET_ID = _get_secret("SPREADSHEET_ID", "11s82rxEoX0TwGgzyp8LTYC2XeWJK9Jp3hk_KS14szuo")
 SHEET_DASHBOARD_NAME = "لوحة التحليل العام"
 SHEET_LOG_NAME = "سجل العمليات"
+SHEET_CONVERTER_NAME = "محول الأسعار وخطة الدخول"  # تأكد أن اسم الورقة في الشيت يطابق هذا الاسم
 SHEET_ALERTS_NAME = "التنبيهات"
 
 # ================= إعدادات التنبيهات =================
-CHAT_ID = _get_secret("CHAT_ID", "7342639951")
-WHATSAPP_PHONE = _get_secret("WHATSAPP_PHONE", "96597894119")
-WHATSAPP_APIKEY = _get_secret("WHATSAPP_APIKEY", "9510859")
+CHAT_ID = _get_secret("CHAT_ID")
+WHATSAPP_PHONE = _get_secret("WHATSAPP_PHONE")
+WHATSAPP_APIKEY = _get_secret("WHATSAPP_APIKEY")
 NTFY_TOPIC = _get_secret("NTFY_TOPIC", "semsem_gold_kw_99")
 
 KUWAIT_TZ = pytz.timezone("Asia/Kuwait")
 
 RSS_NEWS_URLS = [
-    "https://feeds.a.dj.com/rss/RSSMarketsMain.xml",
-    "https://www.investing.com/rss/news_285.rss",
-    "https://feeds.bbci.co.uk/news/business/rss.xml",
+    "https://dj.com",
+    "https://investing.com",
+    "https://bbci.co.uk",
 ]
 RSS_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -39,11 +40,9 @@ SELL_SPREAD_KWD = 0.295
 ZAKAT_NISAB_GRAMS = 85.0
 ZAKAT_RATE = 0.025
 
-# ✅ تم تحديث النماذج: تمت إزالة gemini-2.5-flash الموقوف للمستخدمين الجدد
-# النماذج الحالية المتاحة والموصى بها هي gemini-3.8-flash و gemini-3.5-flash
 GEMINI_MODELS = [
-    "gemini-3.8-flash",    # النموذج الأساسي الموصى به من Google
-    "gemini-3.5-flash",    # نموذج احتياطي مستقر
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
 ]
 
 def build_buy_zones_prompt(ounce, buy_24k, avg_cost, balance, tech_summary, news_text):
