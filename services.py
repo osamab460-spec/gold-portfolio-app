@@ -18,7 +18,7 @@ def init_sheets():
     creds_dict = json.loads(st.secrets["GOOGLE_CREDENTIALS"])
     gc = gspread.service_account_from_dict(creds_dict)
     sh = gc.open_by_key(config.SPREADSHEET_ID)
-    return sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
+    return sh, sh.worksheet(config.SHEET_DASHBOARD_NAME), sh.worksheet(config.SHEET_LOG_NAME)
 
 @st.cache_data(ttl=15)
 def get_live_gold():
@@ -27,7 +27,7 @@ def get_live_gold():
     source_label = "SPOT XAU/USD"
 
     try:
-        tv_url = "https://scanner.tradingview.com/symbol"
+        tv_url = "https://tradingview.com"
         payload = {
             "symbols": {"tickers": ["OANDA:XAUUSD", "FX_IDC:XAUUSD"]},
             "columns": ["close", "open", "change", "change_abs"],
@@ -74,7 +74,7 @@ def get_live_gold():
 
     buy_24k = round((ounce / config.OUNCE_TO_GRAM) * config.KUWAIT_FACTOR, 3) if ounce > 0 else 0.0
     sell_24k = round(buy_24k - config.SELL_SPREAD_KWD, 3) if buy_24k > 0 else 0.0
-    
+
     k22_buy = round(buy_24k * (22 / 24), 3)
     k21_buy = round(buy_24k * (21 / 24), 3)
     k18_buy = round(buy_24k * (18 / 24), 3)
@@ -132,7 +132,7 @@ def get_candlestick_data(timeframe="1m", unit="KWD"):
         df = (df * (config.KUWAIT_FACTOR / config.OUNCE_TO_GRAM)).round(3)
     else:
         df = df.round(2)
-        
+
     return df
 
 @st.cache_data(ttl=300)
@@ -224,14 +224,21 @@ def _clean_telegram_token(raw):
         return next(iter(raw.split("bot")[-1].split("/")))
     return raw
 
-def generate_and_send_report(sheet_dashboard, send_notifications=False):
+def generate_and_send_report(sh, sheet_dashboard, send_notifications=False):
     data = get_live_gold()
     ounce, ch, chp, buy_24k = data["ounce"], data["ch"], data["chp"], data["buy_24k"]
     if ounce > 0:
         sheet_dashboard.update_acell("C5", ounce)
 
     portfolio_text = "\n".join([" | ".join(r) for r in sheet_dashboard.get("A5:I18") if r])
-    targets_text = "\n".join([" | ".join(r) for r in sheet_dashboard.get("A19:B21") if r])
+
+    targets_text = ""
+    try:
+        sheet_conv = sh.worksheet(config.SHEET_CONVERTER_NAME)
+        targets_text = "\n".join([" | ".join(r) for r in sheet_conv.get("A18:B20") if r])
+    except Exception:
+        pass
+
     news_text = _get_cached_news()
 
     now_kw = datetime.now(config.KUWAIT_TZ).strftime("%A, %Y-%m-%d %H:%M")
@@ -241,10 +248,10 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
     status_notes = []
     if send_notifications and not report_text.startswith("⚠️"):
         tg_token = _clean_telegram_token(st.secrets.get("TELEGRAM_TOKEN", ""))
-        if not tg_token:
-            status_notes.append("❌ تيليجرام: مفتاح TELEGRAM_TOKEN غير موجود.")
+        if not tg_token or not config.CHAT_ID:
+            status_notes.append("❌ تيليجرام: مفتاح TELEGRAM_TOKEN أو CHAT_ID غير موجود.")
         else:
-            tg_url = f"https://api.telegram.org/bot{tg_token}/sendMessage"
+            tg_url = f"https://telegram.org{tg_token}/sendMessage"
             try:
                 res = requests.post(
                     tg_url,
@@ -260,23 +267,3 @@ def generate_and_send_report(sheet_dashboard, send_notifications=False):
                         json={"chat_id": config.CHAT_ID, "text": clean_text},
                         timeout=15,
                     )
-                    if res2.status_code == 200:
-                        status_notes.append("✅ تيليجرام: تم الإرسال (نص عادي).")
-                    else:
-                        status_notes.append(f"❌ تيليجرام فشل ({res2.status_code}): {res2.text[:120]}")
-            except Exception as e:
-                status_notes.append(f"❌ تيليجرام: {e}")
-
-        try:
-            encoded_msg = urllib.parse.quote(re.sub(r"<[^>]+>", "", report_text)[:900])
-            wa_url = (
-                f"https://api.callmebot.com/whatsapp.php"
-                f"?phone={config.WHATSAPP_PHONE}&apikey={config.WHATSAPP_APIKEY}&text={encoded_msg}"
-            )
-            wa_res = requests.get(wa_url, timeout=15)
-            status_notes.append("✅ واتساب: تم الإرسال." if wa_res.status_code == 200 else f"⚠️ واتساب: كود {wa_res.status_code}")
-        except Exception as e:
-            status_notes.append(f"⚠️ واتساب: {e}")
-
-    header_status = "<br>".join(status_notes) + "<hr>" if status_notes else ""
-    return header_status + report_text
